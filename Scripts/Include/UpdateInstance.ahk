@@ -748,52 +748,57 @@ AddInstance(androidMajor, newName, apkPath) {
         }
     }
 
-    settings := GetDefaultSettings(androidMajor)
-    settingsJson := ""
-    for key, value in settings
-        settingsJson .= (settingsJson = "" ? "" : ",`n") . "  """ . key . """: """ . value . """"
-    settingsJson := "{`n" . settingsJson . "`n}`n"
+    SetTimer, OnRefresh, Off
+    try {
+        settings := GetDefaultSettings(androidMajor)
+        settingsJson := ""
+        for key, value in settings
+            settingsJson .= (settingsJson = "" ? "" : ",`n") . "  """ . key . """: """ . value . """"
+        settingsJson := "{`n" . settingsJson . "`n}`n"
 
-    SB_SetText("Creating Android " . androidMajor . " instance...")
-    ; Output is {"<new index>": {"errcode": 0, "errmsg": ""}}
-    createOutput := MuMuManagerCommand("create -n 1 -ver " . MuMuQuoteArg(androidMajor), true)
-    if (!RegExMatch(createOutput, "s)""(\d+)""\s*:\s*\{[^}]*""errcode""\s*:\s*0\b", match)) {
+        SB_SetText("Creating Android " . androidMajor . " instance...")
+        ; Output is {"<new index>": {"errcode": 0, "errmsg": ""}}
+        createOutput := MuMuManagerCommand("create -n 1 -ver " . MuMuQuoteArg(androidMajor), true)
+        if (!RegExMatch(createOutput, "s)""(\d+)""\s*:\s*\{[^}]*""errcode""\s*:\s*0\b", match)) {
+            RefreshInstanceList()
+            MsgBox, 48, Add Instance, Creating the instance failed:`n%createOutput%
+            return
+        }
+        newIndex := match1
+
+        ; Settings are applied from a UTF-8 (no BOM) json file; the name is set by rename.
+        settingsFile := A_Temp . "\ptcgpb_instance_settings.json"
+        FileDelete, %settingsFile%
+        FileOpen(settingsFile, "w", "UTF-8-RAW").Write(settingsJson)
+        SB_SetText("Applying settings to instance " . newIndex . "...")
+        applied := MuMuManagerCommand("setting -v " . MuMuQuoteArg(newIndex) . " --path " . MuMuQuoteArg(settingsFile))
+        FileDelete, %settingsFile%
+        MuMuManagerCommand("rename -v " . MuMuQuoteArg(newIndex) . " -n " . MuMuQuoteArg(newName))
+
+        ; The overlay permission can't be applied right after the install: wait a bit first.
+        installError := InstallApk(newIndex, apkPath, IsModMenuApk(apkPath), 5)
+
+        ; Launch the game once to test the installation and wait for its boot screen.
+        launchError := ""
+        if (installError = "") {
+            SB_SetText("Launching the game once to test it...")
+            launchError := LaunchGameOnce(newIndex)
+        }
         RefreshInstanceList()
-        MsgBox, 48, Add Instance, Creating the instance failed:`n%createOutput%
-        return
+
+        SplitPath, apkPath, apkName
+        message := "Created Android " . androidMajor . " instance """ . newName . """."
+        if (!applied)
+            message .= "`nApplying the settings reported an error."
+        if (installError != "")
+            ShowAddResult(48, message . "`n" . installError)
+        else if (launchError != "")
+            ShowAddResult(48, message . "`nInstalled " . apkName . (IsModMenuApk(apkPath) ? ", enabled the overlay permission" : "") . ", but testing the app failed:`n" . launchError)
+        else
+            ShowAddResult(applied ? 64 : 48, message . "`nInstalled " . apkName . (IsModMenuApk(apkPath) ? ", enabled the overlay permission" : "") . ", restarted the instance and launched the game once: the app was tested and reached the boot screen.")
+    } finally {
+        SetTimer, OnRefresh, 5000
     }
-    newIndex := match1
-
-    ; Settings are applied from a UTF-8 (no BOM) json file; the name is set by rename.
-    settingsFile := A_Temp . "\ptcgpb_instance_settings.json"
-    FileDelete, %settingsFile%
-    FileOpen(settingsFile, "w", "UTF-8-RAW").Write(settingsJson)
-    SB_SetText("Applying settings to instance " . newIndex . "...")
-    applied := MuMuManagerCommand("setting -v " . MuMuQuoteArg(newIndex) . " --path " . MuMuQuoteArg(settingsFile))
-    FileDelete, %settingsFile%
-    MuMuManagerCommand("rename -v " . MuMuQuoteArg(newIndex) . " -n " . MuMuQuoteArg(newName))
-
-    ; The overlay permission can't be applied right after the install: wait a bit first.
-    installError := InstallApk(newIndex, apkPath, IsModMenuApk(apkPath), 5)
-
-    ; Launch the game once to test the installation and wait for its boot screen.
-    launchError := ""
-    if (installError = "") {
-        SB_SetText("Launching the game once to test it...")
-        launchError := LaunchGameOnce(newIndex)
-    }
-    RefreshInstanceList()
-
-    SplitPath, apkPath, apkName
-    message := "Created Android " . androidMajor . " instance """ . newName . """."
-    if (!applied)
-        message .= "`nApplying the settings reported an error."
-    if (installError != "")
-        ShowAddResult(48, message . "`n" . installError)
-    else if (launchError != "")
-        ShowAddResult(48, message . "`nInstalled " . apkName . (IsModMenuApk(apkPath) ? ", enabled the overlay permission" : "") . ", but testing the app failed:`n" . launchError)
-    else
-        ShowAddResult(applied ? 64 : 48, message . "`nInstalled " . apkName . (IsModMenuApk(apkPath) ? ", enabled the overlay permission" : "") . ", restarted the instance and launched the game once: the app was tested and reached the boot screen.")
 }
 
 ; Tells the user how adding an instance went.

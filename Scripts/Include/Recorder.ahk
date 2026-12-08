@@ -447,6 +447,7 @@ RecGoTo() {
     LogDebug("[Label] RecReviewDone fired rec_ReviewDone=" rec_ReviewDone, "recorder.txt")
     Gui, RecReview:Submit, NoHide
     rec_ReviewComment := RecComment
+    choices := ""
 
     if (RecChoiceWait = 1) {
         choices .= "|wait|"
