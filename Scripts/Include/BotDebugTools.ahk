@@ -52,6 +52,7 @@ Screenshot_dev(fileType := "Dev", subDir := "", srcPath := "") {
     fileName := A_Now . "_" . session.get("scriptName") . "_" . fileType . ".png"
     filePath := fileDir "\" . fileName
 
+    pBitmap := 0
     if (srcPath != "" && FileExist(srcPath))
         pBitmapW := Gdip_CreateBitmapFromFile(srcPath)
     else
@@ -146,6 +147,12 @@ Screenshot_dev(fileType := "Dev", subDir := "", srcPath := "") {
     }
     catch {
         msgbox Failed to create screenshot GUI
+    }
+    finally {
+        if (pBitmap)
+            Gdip_DisposeImage(pBitmap)
+        if (pBitmapW)
+            Gdip_DisposeImage(pBitmapW)
     }
     CoordMode, Pixel, Screen
     return filePath

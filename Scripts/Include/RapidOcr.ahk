@@ -111,19 +111,24 @@ RapidOcr_Run(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
         return ""
 
     ocrFile := shotFile
+    tempCropFile := ""
     if (cW > 0 && cH > 0) {
         scriptName := IsObject(session) ? session.get("scriptName") : "ocr"
         cropFile := A_Temp . "\rapidocr_crop_" . scriptName . ".png"
-        if (RapidOcr_CropImage(shotFile, cropFile, cX, cY, cW, cH))
+        if (RapidOcr_CropImage(shotFile, cropFile, cX, cY, cW, cH)) {
             ocrFile := cropFile
-        else
+            tempCropFile := cropFile
+        } else {
             cX := 0, cY := 0
+        }
     }
 
     cmd := """" . exe . """ --image_path """ . ocrFile . """ --ensureLogger 0 --doAngle 0 --mostAngle 0" . RapidOcr_LangArgs(ocrTag)
     scriptName := IsObject(session) ? session.get("scriptName") : "ocr"
     outFile := A_Temp . "\rapidocr_" . scriptName . ".json"
     RunWait, %ComSpec% /c cd /d "%exeDir%" && %cmd% > "%outFile%", , Hide
+    if (tempCropFile != "" && FileExist(tempCropFile))
+        FileDelete, %tempCropFile%
     if (!FileExist(outFile))
         return ""
     FileRead, json, *P65001 %outFile%
@@ -131,7 +136,7 @@ RapidOcr_Run(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
 
     words := []
     pos := 1
-    re := """box"":\[\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\]\],""score"":[\d\.eE+-]+,""text"":""([^""]*)"""
+    re := """box"":\[\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\]\],""score"":[\d\.eE+-]+,""text"":""((?:[^""\\]|\\.)*)"""
     While (p := RegExMatch(json, re, m, pos)) {
         if (m9 = "") {
             pos := p + StrLen(m)

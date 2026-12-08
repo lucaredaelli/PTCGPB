@@ -121,9 +121,14 @@ RefinedOCRText(screenshotFile, x, y, w, h, allowedChars, validPattern, ByRef out
             scaleFile := A_Temp . "\rapidocr_refined_scale_" . scriptName . ".png"
             if (!RapidOcr_CropImage(screenshotFile, cropFile, x, y, w, h))
                 continue
-            if (!RapidOcr_ScalePng(cropFile, scaleFile, scalePercent))
+            scaleOk := RapidOcr_ScalePng(cropFile, scaleFile, scalePercent)
+            if FileExist(cropFile)
+                FileDelete, %cropFile%
+            if (!scaleOk)
                 continue
             words := RapidOcr_Run(scaleFile, ocrTag)
+            if FileExist(scaleFile)
+                FileDelete, %scaleFile%
         }
         output := RapidOcr_JoinWords(words, allowedChars)
         if (RegExMatch(output, validPattern)) {

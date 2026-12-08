@@ -1395,7 +1395,15 @@ CaptureClientBitmap(hwnd, x1, y1, x2, y2) {
         VarSetCapacity(bi, 40, 0)
         NumPut(40, bi, 0, "uint"), NumPut(w, bi, 4, "uint"), NumPut(-h, bi, 8, "int")
         NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort"), NumPut(0, bi, 16, "uint")
-        hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+        hbm := hdc ? DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr") : 0
+        if (!hdc || !hbm || !bits) {
+            if (hbm)
+                DllCall("DeleteObject", "ptr", hbm)
+            if (hdc)
+                DllCall("DeleteDC", "ptr", hdc)
+            hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0
+            return 0
+        }
         obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
         cw := w, ch := h
     }

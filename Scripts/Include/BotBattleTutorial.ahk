@@ -233,7 +233,15 @@ BTT_GrabFast(x, y, rw, rh) {
         VarSetCapacity(bi, 40, 0)
         NumPut(40, bi, 0, "uint"), NumPut(rw, bi, 4, "uint"), NumPut(-rh, bi, 8, "int")
         NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort"), NumPut(0, bi, 16, "uint")
-        hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+        hbm := hdc ? DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr") : 0
+        if (!hdc || !hbm || !bits) {
+            if (hbm)
+                DllCall("DeleteObject", "ptr", hbm)
+            if (hdc)
+                DllCall("DeleteDC", "ptr", hdc)
+            hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0
+            return false
+        }
         obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
         cw := rw, ch := rh
     }
@@ -269,7 +277,15 @@ BTT_GrabRect(x, y, rw, rh) {
         VarSetCapacity(bi, 40, 0)
         NumPut(40, bi, 0, "uint"), NumPut(rw, bi, 4, "uint"), NumPut(-rh, bi, 8, "int")
         NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort"), NumPut(0, bi, 16, "uint")
-        hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+        hbm := hdc ? DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr") : 0
+        if (!hdc || !hbm || !bits) {
+            if (hbm)
+                DllCall("DeleteObject", "ptr", hbm)
+            if (hdc)
+                DllCall("DeleteDC", "ptr", hdc)
+            hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0, g_bttRectHbm := 0
+            return false
+        }
         obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
         cw := rw, ch := rh
         g_bttRectHbm := hbm
@@ -292,8 +308,13 @@ BTT_BannerUp() {
     n := BTT_Needles()["BattleSingleTutorialComplete"]
     if (!pToken)
         pToken := Gdip_Startup()
-    x1 := n[2] - 20, y1 := n[3] - 20
-    rw := n[4] + 20 - x1, rh := n[5] + 20 - y1
+    yBias := MuMuBias()
+    x1 := n[2] - 20, y1 := n[3] + yBias - 20
+    rw := n[4] + 20 - x1, rh := n[5] + yBias + 20 - y1
+    if (x1 < 0)
+        x1 := 0
+    if (y1 < 0)
+        y1 := 0
     if (!BTT_GrabRect(x1, y1, rw, rh))
         return false
     DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "ptr", g_bttRectHbm, "ptr", 0, "ptr*", pBitmap:=0)
@@ -322,7 +343,8 @@ BTT_MaskAt(name, expand, ByRef ran) {
     VarSetCapacity(Rect, 16)
     DllCall("GetClientRect", "ptr", hwnd, "ptr", &Rect)
     fw := NumGet(Rect, 8, "int"), fh := NumGet(Rect, 12, "int")
-    x1 := n[2] - expand, y1 := n[3] - expand, x2 := n[4] + expand, y2 := n[5] + expand
+    yBias := MuMuBias()
+    x1 := n[2] - expand, y1 := n[3] + yBias - expand, x2 := n[4] + expand, y2 := n[5] + yBias + expand
     if (x1 < 0)
         x1 := 0
     if (y1 < 0)
@@ -396,17 +418,21 @@ BTT_Match(name, expand := 20) {
     if (y1 < 0)
         y1 := 0
     if (thr := BTT_MaskThreshold(name)) {
+        yBias := MuMuBias()
+        mx1 := x1, my1 := n[3] + yBias - expand, mx2 := x2, my2 := n[5] + yBias + expand
+        if (my1 < 0)
+            my1 := 0
         pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
         if (!pBitmap) {
             BTT_Log(name . ": capture failed")
             return 0
         }
         Gdip_GetImageDimensions(pBitmap, bw, bh)
-        if (x2 > bw)
-            x2 := bw
-        if (y2 > bh)
-            y2 := bh
-        r := MM_MaskSearch(pBitmap, MM_LoadMask(A_ScriptDir . "\Needles\" . n[1]), x1, y1, x2, y2)
+        if (mx2 > bw)
+            mx2 := bw
+        if (my2 > bh)
+            my2 := bh
+        r := MM_MaskSearch(pBitmap, MM_LoadMask(A_ScriptDir . "\Needles\" . n[1]), mx1, my1, mx2, my2)
         BTT_ErrorCheck(pBitmap)
         Gdip_DisposeImage(pBitmap)
         if (r && r[3] * 100 >= thr) {
@@ -537,13 +563,17 @@ BTT_DevShot() {
 }
 
 ; ARGB -> {r,g,b}; avg of a 5x5 patch around (x,y) on the shot file
-BTT_PixelAvg(shotFile, x, y) {
+BTT_PixelAvg(shotFile, x, y, pBmp := 0) {
     static pTokenLocal := 0
-    if (!pTokenLocal)
-        pTokenLocal := Gdip_Startup()
-    pBmp := Gdip_CreateBitmapFromFile(shotFile)
-    if (!pBmp)
-        return ""
+    owned := false
+    if (!pBmp) {
+        if (!pTokenLocal)
+            pTokenLocal := Gdip_Startup()
+        pBmp := Gdip_CreateBitmapFromFile(shotFile)
+        if (!pBmp)
+            return ""
+        owned := true
+    }
     r := 0, g := 0, b := 0, n := 0
     Loop, 5 {
         yy := y - 2 + A_Index - 1
@@ -556,7 +586,8 @@ BTT_PixelAvg(shotFile, x, y) {
             n++
         }
     }
-    Gdip_DisposeImage(pBmp)
+    if (owned)
+        Gdip_DisposeImage(pBmp)
     return {r: r//n, g: g//n, b: b//n}
 }
 
@@ -568,6 +599,7 @@ BTT_IsBlue(c) {
 ; Scan visible mission badges: OCR digits + color classify.
 ; Device space: badge column ~x 45-115, rows y ~300-900.
 BTT_ScanMissions() {
+    static pTokenScan := 0
     shot := BTT_DevShot()
     if (!FileExist(shot))
         return BTT_Fail("screencap failed")
@@ -575,17 +607,22 @@ BTT_ScanMissions() {
     if (!IsObject(words) || words.MaxIndex() = "")
         return BTT_Fail("OCR returned nothing on badge column")
 
+    if (!pTokenScan)
+        pTokenScan := Gdip_Startup()
+    pShotBmp := Gdip_CreateBitmapFromFile(shot)
     missions := []
     for _, w in words {
         t := Trim(w.text)
         if RegExMatch(t, "^\d{1,2}$") {
             ; badge pill is left of the digits: sample inside the colored arc
-            c := BTT_PixelAvg(shot, w.x - 14, w.y + w.h // 2)
+            c := BTT_PixelAvg(shot, w.x - 14, w.y + w.h // 2, pShotBmp)
             if (!c)
-                c := BTT_PixelAvg(shot, w.x + w.w + 8, w.y + w.h // 2)
+                c := BTT_PixelAvg(shot, w.x + w.w + 8, w.y + w.h // 2, pShotBmp)
             missions.Push({num: t + 0, y: w.y, cy: w.y + w.h // 2, cx: w.x + w.w // 2, blue: c ? BTT_IsBlue(c) : "?", rgb: c})
         }
     }
+    if (pShotBmp)
+        Gdip_DisposeImage(pShotBmp)
     if (missions.MaxIndex() = "")
         return BTT_Fail("no mission numbers found in column")
 

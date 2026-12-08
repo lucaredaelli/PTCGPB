@@ -93,17 +93,21 @@ AnalysisBorder(totalCardsInPack) {
     currentPackInfo := {"isVerified": false, "CardSlot": [], "TypeCount": {}}
     loadingBorderCoords := [[121, 269, 154, 272], [121, 297, 154, 300]]
     pBitmap := 0
-    Loop, {
-        Path := A_ScriptDir . "\Needles\LoadingBox.png"
-        if (FileExist(Path)) {
+    Path := A_ScriptDir . "\Needles\LoadingBox.png"
+    if (FileExist(Path)) {
+        loadingBoxStart := A_TickCount
+        Loop, {
             pNeedle := GetNeedle(Path)
             vRet1 := ImageSearchClient(pNeedle, loadingBorderCoords[1][1], loadingBorderCoords[1][2], loadingBorderCoords[1][3], loadingBorderCoords[1][4], 20, vPosXY)
             vRet2 := ImageSearchClient(pNeedle, loadingBorderCoords[2][1], loadingBorderCoords[2][2], loadingBorderCoords[2][3], loadingBorderCoords[2][4], 20, vPosXY)
+            if (vRet1 < 0 || vRet2 < 0)
+                break
             isExistLoadingBox := vRet1 | vRet2
 
-            if(isExistLoadingBox = 0){
+            if (isExistLoadingBox = 0)
                 break
-            }
+            if ((A_TickCount - loadingBoxStart) >= 30000)
+                break
             Sleep, 100
         }
     }

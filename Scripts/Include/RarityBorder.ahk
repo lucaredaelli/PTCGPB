@@ -149,24 +149,28 @@ class RarityBorder {
     }
 
     DoSearch(pBitmap, coord, targetPrefix) {
+        static prefixPathsCache := {}
         if (!coord || coord.startX == "")
             return false
 
-        imageIdx := 1
+        if (!prefixPathsCache.HasKey(targetPrefix)) {
+            paths := []
+            imageIdx := 1
+            Loop {
+                Path := A_ScriptDir . "\Needles\" . targetPrefix . imageIdx . ".png"
+                if (!FileExist(Path))
+                    break
+                paths.Push(Path)
+                imageIdx += 1
+            }
+            prefixPathsCache[targetPrefix] := paths
+        }
 
-        Loop {
-            vRet := false
-            Path := A_ScriptDir . "\Needles\" . targetPrefix . imageIdx . ".png"
-            if(!FileExist(Path))
-                break
-
+        for _, Path in prefixPathsCache[targetPrefix] {
             pNeedle := GetNeedle(Path)
             vRet := ImageSearchClient(pNeedle, coord.startX, coord.startY, coord.endX, coord.endY, 40, vPosXY)
-
-            if(vRet = 1)
+            if (vRet = 1)
                 return true
-            else
-                imageIdx += 1
         }
 
         return false
@@ -175,19 +179,10 @@ class RarityBorder {
     DoMaskSearch(pBitmap, cardX, cardY) {
         global session
         vRet := false
-        Sleep, 20
 
-        disposeLocal := false
-        localBmp := CaptureClientBitmap(getMuMuHwnd(session.get("winTitle")), cardX, cardY, cardX + 75, cardY + 104)
-        if (localBmp) {
-            pBitmap := localBmp
-            cardX := 0
-            cardY := 0
-            disposeLocal := true
-        } else if (!pBitmap) {
-            pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-            disposeLocal := (pBitmap != 0)
-        }
+        cardY += MuMuBias()
+        if (!pBitmap)
+            pBitmap := ImageFrameCache_Get(getMuMuHwnd(session.get("winTitle")))
         if (!pBitmap)
             return false
 
@@ -202,7 +197,11 @@ class RarityBorder {
             LockY := cardY
         }
 
-        Gdip_LockBits(pBitmap, LockX, LockY, 76, 105, Stride, Scan0, BitmapData)
+        if (LockX < 0 || LockY < 0 || LockX + 76 > lImgW || LockY + 105 > lImgH)
+            return false
+
+        if (Gdip_LockBits(pBitmap, LockX, LockY, 76, 105, Stride, Scan0, BitmapData) != 0 || !Scan0)
+            return false
 
         for idx, pixelSet in this.ValidPixelSets {
             if (this.CheckSingleMask(Scan0, Stride, pixelSet)) {
@@ -212,8 +211,6 @@ class RarityBorder {
         }
 
         Gdip_UnlockBits(pBitmap, BitmapData)
-        if (disposeLocal)
-            Gdip_DisposeImage(pBitmap)
         return vRet
     }
 

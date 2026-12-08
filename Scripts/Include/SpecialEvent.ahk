@@ -32,13 +32,13 @@
     }
 
     __Delete() {
-        if (this.redBoxBitmap) {
+        if (this.redBoxBitmap > 0) {
             Gdip_DisposeImage(this.redBoxBitmap)
-            this.redBoxBitmap := 0
+            this.redBoxBitmap := -1
         }
-        if (this.blueBoxBitmap) {
+        if (this.blueBoxBitmap > 0) {
             Gdip_DisposeImage(this.blueBoxBitmap)
-            this.blueBoxBitmap := 0
+            this.blueBoxBitmap := -1
         }
     }
 
@@ -55,13 +55,13 @@
     }
 
     disposeBitmapObject(){
-        if (this.redBoxBitmap != 0) {
+        if (this.redBoxBitmap > 0) {
             Gdip_DisposeImage(this.redBoxBitmap)
-            this.redBoxBitmap := 0
+            this.redBoxBitmap := -1
         }
-        if (this.blueBoxBitmap != 0) {
+        if (this.blueBoxBitmap > 0) {
             Gdip_DisposeImage(this.blueBoxBitmap)
-            this.blueBoxBitmap := 0
+            this.blueBoxBitmap := -1
         }
     }
 
@@ -334,12 +334,15 @@ syncSpecialEvents() {
         }
     }
 
+    toRemove := []
     For vName, oMission in session.get("specialEventList")
     {
-        if (!CurrentFileNames.HasKey(vName)) {
-            oMission.disposeBitmapObject()
-            session.get("specialEventList").Delete(vName)
-        }
+        if (!CurrentFileNames.HasKey(vName))
+            toRemove.Push(vName)
+    }
+    For _, vName in toRemove {
+        session.get("specialEventList")[vName].disposeBitmapObject()
+        session.get("specialEventList").Delete(vName)
     }
 }
 

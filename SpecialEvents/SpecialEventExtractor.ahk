@@ -419,9 +419,9 @@ BitmapToBase64(pBitmap) {
 
     DllCall("gdiplus\GdipSaveImageToStream", "ptr", pBitmap, "ptr", pStream, "ptr", pCodec, "uint", 0)
 
-    DllCall("ole32\GetHGlobalFromStream", "ptr", pStream, "uint*", hData)
-    pData := DllCall("GlobalLock", "ptr", hData)
-    nSize := DllCall("GlobalSize", "uint", pData)
+    DllCall("ole32\GetHGlobalFromStream", "ptr", pStream, "ptr*", hData)
+    pData := DllCall("GlobalLock", "ptr", hData, "ptr")
+    nSize := DllCall("GlobalSize", "ptr", hData, "uptr")
 
     DllCall("Crypt32.dll\CryptBinaryToString", "ptr", pData, "uint", nSize, "uint", 0x01, "ptr", 0, "uint*", nReq)
     VarSetCapacity(sBase64, nReq * (A_IsUnicode ? 2 : 1), 0)

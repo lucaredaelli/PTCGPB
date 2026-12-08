@@ -55,7 +55,8 @@ CardLoading_SlotLoaded(pBitmap, pNeedle, x, y) {
 ;-------------------------------------------------------------------------------
 ; CardLoading_ScoreLayout - Number of loaded slots for a card count layout
 ;-------------------------------------------------------------------------------
-CardLoading_ScoreLayout(pBitmap, cardCount) {
+CardLoading_ScoreLayout(pBitmap, cardCount, earlyExit := false, slotCache := "") {
+    static needleExistsCache := {}
     layout := CardLoading_Layouts()[cardCount]
     if (!IsObject(layout))
         return 0
@@ -64,10 +65,25 @@ CardLoading_ScoreLayout(pBitmap, cardCount) {
     score := 0
     for index, slot in layout {
         Path := needleDir . "\lag" . index . ".png"
-        if (!FileExist(Path))
+        if (!needleExistsCache.HasKey(Path))
+            needleExistsCache[Path] := FileExist(Path) ? 1 : 0
+        if (!needleExistsCache[Path]) {
+            if (earlyExit)
+                return score
             continue
-        if (CardLoading_SlotLoaded(pBitmap, GetNeedle(Path), slot[1], slot[2]))
+        }
+        cacheKey := index . "|" . slot[1] . "," . slot[2]
+        if (IsObject(slotCache) && slotCache.HasKey(cacheKey)) {
+            loaded := slotCache[cacheKey]
+        } else {
+            loaded := CardLoading_SlotLoaded(pBitmap, GetNeedle(Path), slot[1], slot[2])
+            if (IsObject(slotCache))
+                slotCache[cacheKey] := loaded
+        }
+        if (loaded)
             score += 1
+        else if (earlyExit)
+            return score
     }
     return score
 }
@@ -79,9 +95,10 @@ CardLoading_ScoreLayout(pBitmap, cardCount) {
 ;-------------------------------------------------------------------------------
 CardLoading_FindLoadedLayout(pBitmap) {
     layouts := CardLoading_Layouts()
+    slotCache := {}
     Loop, 6 {
         count := 7 - A_Index
-        if (CardLoading_ScoreLayout(pBitmap, count) = layouts[count].MaxIndex())
+        if (CardLoading_ScoreLayout(pBitmap, count, true, slotCache) = layouts[count].MaxIndex())
             return count
     }
     return 0
