@@ -161,9 +161,12 @@ loadAccount(favoritePackName := "") {
 
     ; Set favourite expansion while the game is closed so the game boots
     ; directly into the correct pack screen. Reset first; SetPackFavorite will
-    ; set it to 1 on success.
+    ; set it to 1 on success. Skip for modes that do not open regular packs.
     session.set("packFavoriteSet", 0)
-    if (favoritePackName != "" && IsFunc("SetPackFavorite")) {
+    curMethod := botConfig.get("deleteMethod")
+    if (favoritePackName != "" && IsFunc("SetPackFavorite")
+        && curMethod != "Inject Rewards" && curMethod != "Rename Account"
+        && curMethod != "Claim Shop Packs" && curMethod != "Battle Tutorial") {
         SetPackFavorite(favoritePackName)
         session.set("packFavoriteSet", 1)
     }

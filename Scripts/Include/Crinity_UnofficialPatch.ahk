@@ -418,29 +418,31 @@ startPreProcess(methodType){
         ; Country setup has no bottom nav. Every other mode click is a nav or
         ; home-pack tap, and it waits until Home, Social, Battle, or My Cards is confirmed.
         if (methodType = "Create Bots (13P)" || IsMainNavConfirmed()) {
-            adbClick_wbb(clickX, clickY)
+            if ((methodType = "Inject Rewards" || methodType = "Claim Shop Packs" || methodType = "Rename Account")
+                && (FindOrLoseImage("Pack_PackPointButton", 0, , , true) || FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, , , true))) {
+                adbInputEvent("111") ; back out of pack screen to Home
+            } else {
+                adbClick_wbb(clickX, clickY)
+            }
             Delay(0.5)
         } else {
             Delay(0.5)
         }
 
-        if(methodType = "Inject Wonderpick 96P+"){
-            if(FindOrLoseImage(needleName, 0, , , true))
-                break
+        if (FindOrLoseImage(needleName, 0, , , true))
+            break
 
-            if(FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, , , true)
-                || FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, , , true)
-                || FindOrLoseImage("Common_ShopButtonInMain", 0, , , true)
-                || FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, , , true)
-                || FindOrLoseImage("Pack_PackPointButton", 0, , , true)
-                || FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, , , true)
-                || FindOrLoseImage("Pack_ReadyForOpenPack", 0, , , true)
-                || FindOrLoseImage("Pack_ReadyForOpenPack2", 0, , , true)
-                || FindOrLoseImage("Pack_HourglassImageAfterOpenPackClick", 0, , , true)
-                || FindOrLoseImage("Pack_HourglassAndPokeGoldImageAfterOpenPackClick", 0, , , true)
-                || FindOrLoseImage("Pack_PokeGoldImageAfterOpenPackClick", 0, , , true)){
-                skipGenericButtonFallback := true
-            }
+        ; Never let the loose Button.png (variation=80) fallback click packs or
+        ; main-screen UI once Home/Social/Battle/MyCards or any pack screen is up.
+        if (methodType != "Create Bots (13P)"
+            && (IsMainNavConfirmed()
+            || FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, , , true)
+            || FindOrLoseImage("Pack_ReadyForOpenPack", 0, , , true)
+            || FindOrLoseImage("Pack_ReadyForOpenPack2", 0, , , true)
+            || FindOrLoseImage("Pack_HourglassImageAfterOpenPackClick", 0, , , true)
+            || FindOrLoseImage("Pack_HourglassAndPokeGoldImageAfterOpenPackClick", 0, , , true)
+            || FindOrLoseImage("Pack_PokeGoldImageAfterOpenPackClick", 0, , , true))) {
+            skipGenericButtonFallback := true
         }
 
         Path = %imagePath%CrashWhilePackOpen.png
@@ -524,17 +526,18 @@ startPreProcess(methodType){
             Sleep, 1000
         }
 
-        Path = %imagePath%Button.png
-        pNeedle := GetNeedle(Path)
-        if(!skipGenericButtonFallback){
-            vRet := ImageSearchClient(pNeedle, 95, 350, 195, 530, 80, vPosXY)
-            if(vRet = 1){
+        if (!skipGenericButtonFallback && (methodType = "Create Bots (13P)" || failSafeTime >= 6)) {
+            Path = %imagePath%Button.png
+            pNeedle := GetNeedle(Path)
+            vRet := ImageSearchClient(pNeedle, 95, 350, 195, 530, 35, vPosXY)
+            if (vRet = 1) {
                 if (InStr(vPosXY, ",")) {
                     StringSplit, pos, vPosXY, `,
                     adbClick_wbb(pos1, pos2)
                 } else {
                     adbClick(137, 365)
                 }
+                Delay(1)
             }
         }
 
