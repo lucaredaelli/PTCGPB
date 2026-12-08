@@ -41,6 +41,10 @@ CockpitState_NowEpoch() {
 }
 
 CockpitState_AgeSeconds() {
+    global g_cockpitMemEpoch
+    if (g_cockpitMemEpoch > 0)
+        return Max(0, CockpitState_NowEpoch() - g_cockpitMemEpoch)
+
     path := CockpitState_Path()
     if (!FileExist(path))
         return -1
@@ -90,15 +94,19 @@ CockpitState_GetSection(section) {
 }
 
 CockpitState_Read() {
+    global g_cockpitMemBuf
     state := { "Schema": {}, "Global": {}, "Eta": {}, "Queues": {}
         , "Throughput": {}, "ModeStats": {}, "Runtime": {}, "Events": {}
         , "Alerts": {}, "Main": {}, "Instances": [] }
 
-    path := CockpitState_Path()
-    if (!FileExist(path))
-        return state
-
-    parsed := CockpitState_ParseFile(path)
+    if (g_cockpitMemBuf != "") {
+        parsed := CockpitState_ParseContent(g_cockpitMemBuf)
+    } else {
+        path := CockpitState_Path()
+        if (!FileExist(path))
+            return state
+        parsed := CockpitState_ParseFile(path)
+    }
     for secName, secData in parsed {
         if (state.HasKey(secName) && secName != "Instances")
             state[secName] := secData
@@ -121,10 +129,14 @@ CockpitState_Read() {
 ; per tick. Returns { sectionName: { key: value } }. Quoted values are kept
 ; verbatim (no producer of these files writes quotes).
 CockpitState_ParseFile(path) {
-    parsed := {}
     if (!FileExist(path))
-        return parsed
+        return {}
     FileRead, content, %path%
+    return CockpitState_ParseContent(content)
+}
+
+CockpitState_ParseContent(ByRef content) {
+    parsed := {}
     if (content = "")
         return parsed
     cur := ""
@@ -177,7 +189,17 @@ CockpitState_AddKey(builder, key, value) {
     builder["buf"] .= key . "=" . value . "`r`n"
 }
 
-CockpitState_Commit(builder) {
+CockpitState_Commit(builder, forceDisk := false) {
+    global g_cockpitMemBuf, g_cockpitMemEpoch
+    static lastDiskCommitTick := 0
+
+    g_cockpitMemBuf := builder["buf"]
+    g_cockpitMemEpoch := CockpitState_NowEpoch()
+
+    nowTick := A_TickCount
+    if (!forceDisk && lastDiskCommitTick && (nowTick - lastDiskCommitTick) < 5000)
+        return 1
+    lastDiskCommitTick := nowTick
     return CockpitState_CommitTo(builder, CockpitState_Path())
 }
 
@@ -185,12 +207,15 @@ CockpitState_Commit(builder) {
 ; One disk write per commit vs one full rewrite+flush per IniWrite call.
 CockpitState_CommitTo(builder, path) {
     static lastBufByPath := ""
+    Critical, On
     if (!IsObject(lastBufByPath))
         lastBufByPath := {}
-    if (lastBufByPath.HasKey(path) && lastBufByPath[path] == builder["buf"] && FileExist(path))
+    if (lastBufByPath.HasKey(path) && lastBufByPath[path] == builder["buf"] && FileExist(path)) {
+        Critical, Off
         return 1
+    }
 
-    tmpPath := path . ".tmp"
+    tmpPath := path . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
 
     SplitPath, path,, dir
     if (!FileExist(dir))
@@ -203,17 +228,20 @@ CockpitState_CommitTo(builder, path) {
     ; what AHK's IniRead uses under the hood).
     f := FileOpen(tmpPath, "w", "UTF-16")
     if (!f) {
+        Critical, Off
         return 0
     }
     f.Write(builder["buf"])
     f.Close()
 
-    if (FileExist(path))
-        FileDelete, %path%
     FileMove, %tmpPath%, %path%, 1
     if (ErrorLevel) {
+        if (FileExist(tmpPath))
+            FileDelete, %tmpPath%
+        Critical, Off
         return 0
     }
     lastBufByPath[path] := builder["buf"]
+    Critical, Off
     return 1
 }

@@ -59,8 +59,15 @@ Agg_InitEngine() {
 
 Agg_TickBody() {
     global g_aggState, g_aggSessionStartEpoch, g_aggLastShiftEpoch, g_aggLastMode, botConfig
+    static lastSettingsMtime := ""
 
-    botConfig.loadSettingsToConfig("ALL")
+    settingsMtime := ""
+    if (FileExist(botConfig.settingsFile))
+        FileGetTime, settingsMtime, % botConfig.settingsFile, M
+    if (settingsMtime = "" || settingsMtime != lastSettingsMtime) {
+        botConfig.loadSettingsToConfig("ALL")
+        lastSettingsMtime := settingsMtime
+    }
     instancesConfigured := (botConfig.get("Instances") + 0)
     if (instancesConfigured <= 0)
         instancesConfigured := 1
@@ -92,6 +99,7 @@ Agg_TickBody() {
         g_aggState.modeRings[mode] := []
 
     inj := Injectables_GetAll(instancesConfigured, mode)
+    guiOverlaySnap := Agg_SnapshotGuiOverlays()
 
     instanceData := {}
     instancesRunning := 0
@@ -123,7 +131,6 @@ Agg_TickBody() {
         if (!isFirstObservation
             && info.lastEndEpoch > 0
             && info.lastEndEpoch > prev.lastSeenEnd
-            && prev.lastStatus = "running"
             && info.lastStartEpoch > 0
             && info.lastEndEpoch >= info.lastStartEpoch) {
             runDuration := info.lastEndEpoch - info.lastStartEpoch
@@ -167,8 +174,10 @@ Agg_TickBody() {
         }
 
         ; Overlays/AvgRuns/StatusMessage are AutoHotkeyGUI on the script PID (+Owner MuMu).
-        ; WinGetText title match fails for Gui names reliably; enumerate by PID instead.
-        guiTxt := Agg_ReadInstanceOverlayText(N)
+        ; WinGetText title match fails for Gui names reliably; enumerate once per tick into guiOverlaySnap.
+        scriptPid := Agg_GetInstanceScriptPid(N)
+        ownerHwnd := Agg_GetInstanceWindowHwnd(N)
+        guiTxt := Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd, guiOverlaySnap)
         if (guiTxt = "")
             guiTxt := Agg_ReadInstanceStatusGuiText(N)
         uiState := Agg_ParseOverlayStatus(guiTxt)
@@ -190,7 +199,7 @@ Agg_TickBody() {
             if (livePacksMeta >= 0)
                 prev.livePacks := livePacksMeta
         }
-        isAlive := Agg_IsInstanceScriptAlive(N)
+        isAlive := (scriptPid > 0)
         if (prev.stuckActive && !signals.stuckHits && isAlive && prev.stuckSinceEpoch > 0) {
             runStartedAfterStuck := (info.lastStartEpoch > prev.stuckSinceEpoch
                 && info.lastStartEpoch > info.lastEndEpoch)
@@ -423,7 +432,7 @@ Agg_IsMainScriptAlive() {
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    WinGet, pid, PID, Main.ahk ahk_class AutoHotkey
+    WinGet, pid, PID, \Main.ahk ahk_class AutoHotkey
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
     return pid ? true : false
@@ -434,7 +443,7 @@ Agg_ReadMainOverlayText() {
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    WinGet, scriptPid, PID, Main.ahk ahk_class AutoHotkey
+    WinGet, scriptPid, PID, \Main.ahk ahk_class AutoHotkey
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
 
@@ -445,9 +454,46 @@ Agg_ReadMainOverlayText() {
     return Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd)
 }
 
-Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd) {
+Agg_SnapshotGuiOverlays() {
+    snap := { "byPid": {}, "byOwner": {} }
+    prevHidden := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+    WinGet, guiList, List, ahk_class AutoHotkeyGUI
+    Loop, % guiList {
+        guiHwnd := guiList%A_Index%
+        txt := ""
+        WinGetText, txt, ahk_id %guiHwnd%
+        if (txt = "")
+            continue
+        WinGet, guiPid, PID, ahk_id %guiHwnd%
+        if (guiPid) {
+            if (snap.byPid.HasKey(guiPid))
+                snap.byPid[guiPid] .= "`n" . txt
+            else
+                snap.byPid[guiPid] := txt
+        }
+        ownedBy := DllCall("GetWindow", "Ptr", guiHwnd, "UInt", 4, "Ptr")
+        if (ownedBy) {
+            if (snap.byOwner.HasKey(ownedBy))
+                snap.byOwner[ownedBy] .= "`n" . txt
+            else
+                snap.byOwner[ownedBy] := txt
+        }
+    }
+    DetectHiddenWindows, %prevHidden%
+    return snap
+}
+
+Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd, snap := "") {
     if (!scriptPid && !ownerHwnd)
         return ""
+    if (IsObject(snap)) {
+        if (scriptPid && snap.byPid.HasKey(scriptPid))
+            return snap.byPid[scriptPid]
+        if (ownerHwnd && snap.byOwner.HasKey(ownerHwnd))
+            return snap.byOwner[ownerHwnd]
+        return ""
+    }
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     WinGet, guiList, List, ahk_class AutoHotkeyGUI
@@ -495,7 +541,7 @@ Agg_ReadInstanceStatusGuiText(N) {
     prevMode := A_TitleMatchMode
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
-    SetTitleMatchMode, 2
+    SetTitleMatchMode, 3
     ; generateStatusText() (Packs:, Runs:, timing) updates AvgRuns<N> with Persist=true.
     ; Short-lived messages use StatusMessage<N>; read both so packs are not missed.
     WinGetText, avgTxt, % "AvgRuns" . N . " ahk_class AutoHotkeyGUI"
@@ -573,7 +619,7 @@ Agg_WriteState(instancesConfigured, instancesRunning, instancesStuck
     CockpitState_AddKey(b, "instancesStuck", instancesStuck)
     CockpitState_AddKey(b, "instancesIdle", instancesIdle)
     CockpitState_AddKey(b, "instancesDead", instancesDead)
-    CockpitState_AddKey(b, "heartbeatPresent", Agg_HeartbeatLost() ? 0 : 1)
+    CockpitState_AddKey(b, "heartbeatPresent", (g_aggState.alerts.HasKey("heartbeatLost") && g_aggState.alerts["heartbeatLost"]) ? 0 : 1)
     CockpitState_AddKey(b, "lastAggregatorEpoch", nowEpoch)
 
     CockpitState_AddSection(b, "Eta")
@@ -748,7 +794,7 @@ Agg_PollInstanceLogSignals(instanceNum, instState, nowEpoch := 0) {
 
         if (InStr(line, "STUCK DETECTED")) {
             result.stuckHits += 1
-            reason := line
+            reason := StrReplace(line, "|", "/")
             if (RegExMatch(line, "i)Reason:\s*([^|]+)", mr))
                 reason := Trim(mr1)
             result.lastStuckReason := reason

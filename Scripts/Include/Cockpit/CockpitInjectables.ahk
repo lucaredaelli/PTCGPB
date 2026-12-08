@@ -33,15 +33,15 @@ Injectables_InvalidateCache() {
 ; Returns: { total: N, perInstance: {1:n1, 2:n2, ...}, perInstanceSource: {1:source}, source: "list_current|list|raw" }
 ;-------------------------------------------------------------------------------
 Injectables_GetAll(instances, mode) {
-    global g_injCacheEpoch, g_injCacheMode, g_injCacheData, g_injCacheSource
+    global g_injCacheEpoch, g_injCacheMode, g_injCacheInstances, g_injCacheData, g_injCacheSource
 
     now := CockpitState_NowEpoch()
-    if (g_injCacheEpoch > 0 && g_injCacheMode = mode
+    if (g_injCacheEpoch > 0 && g_injCacheMode = mode && g_injCacheInstances = instances
         && (now - g_injCacheEpoch) < INJECTABLES_CACHE_TTL_S) {
         return g_injCacheData
     }
 
-    result := { "total": 0, "perInstance": {}, "perInstanceSource": {}, "source": "raw" }
+    result := { "total": 0, "perInstance": {}, "perInstanceSource": {}, "source": "" }
 
     Loop, % instances {
         instanceNum := A_Index
@@ -50,14 +50,16 @@ Injectables_GetAll(instances, mode) {
         result.perInstanceSource[instanceNum] := info["source"]
         result.total += info["count"]
         ; Keep the least authoritative source across instances.
-        if (Injectables_SourceWeight(info["source"]) < Injectables_SourceWeight(result.source)
-            || result.source = "raw")
+        if (result.source = "" || Injectables_SourceWeight(info["source"]) < Injectables_SourceWeight(result.source))
             result.source := info["source"]
     }
+    if (result.source = "")
+        result.source := "raw"
 
-    g_injCacheEpoch := now
-    g_injCacheMode  := mode
-    g_injCacheData  := result
+    g_injCacheEpoch     := now
+    g_injCacheMode      := mode
+    g_injCacheInstances := instances
+    g_injCacheData      := result
     return result
 }
 

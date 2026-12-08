@@ -550,6 +550,7 @@ Cockpit_RefreshBody(skipHeader := false) {
     if (!g_ageStandalone && Cockpit_ShouldAutoCloseOnAllDead(state)) {
         SetTimer, Agg_Tick, Off
         SetTimer, Cockpit_RefreshTicker, Off
+        Agg_SaveRuntimeState(true)
         ExitApp
     }
 
@@ -900,6 +901,11 @@ Cockpit_GetSortValue(row, sortKey) {
         out.num := (m1 + 0) * 3600 + ((m2 = "") ? 0 : (m2 + 0) * 60)
         return out
     }
+    if (RegExMatch(v, "^(\d+)m\s+(\d+)s$", m)) {
+        out.isNum := true
+        out.num := (m1 + 0) * 60 + (m2 + 0)
+        return out
+    }
     if (RegExMatch(v, "^(\d+)m$", m)) {
         out.isNum := true
         out.num := (m1 + 0) * 60
@@ -1092,13 +1098,11 @@ Cockpit_RenderEvents(state) {
     global g_eventFilter, g_lastEventsText, g_cockpitMainTabIdx
 
     evtShowCtl := g_cockpitMainTabIdx = 2
+    if (!evtShowCtl)
+        return
     events := state["Events"]
 
-    ; Always consume state fresh from CockpitState.ini; only repaint the Events tab control while it is visible
-    ; (cheap enough vs ListView churn and avoids misleading placeholder text after reopen).
     if (events.Count() = 0) {
-        if (!evtShowCtl)
-            return
         if (g_lastEventsText != "(No events yet)") {
             GuiControl, Cockpit:-Redraw, EventsLog
             GuiControl, Cockpit:, EventsLog, (No events yet)
@@ -1945,18 +1949,6 @@ Cockpit_OnInstancesLv:
         Cockpit_RefreshBody()
         return
     }
-    if (A_GuiEvent = "RightClick" || A_GuiEvent = "R") {
-        row := A_EventInfo + 0
-        ; Ignore header/background right-click: no row actions in that case.
-        if (row <= 0) {
-            g_contextRow := 0
-            return
-        }
-        Gui, Cockpit:Default
-        g_contextRow := row
-        Menu, CockpitRowMenu, Show
-        return
-    }
     if (A_GuiEvent = "Normal" || A_GuiEvent = "I" || A_GuiEvent = "DoubleClick") {
         Gui, Cockpit:Default
         Gui, ListView, InstancesLv
@@ -1975,21 +1967,22 @@ return
 CockpitGuiContextMenu:
     global g_contextRow
     if (A_GuiControl = "InstancesLv") {
-        ; If the click is not on a row (e.g. header), do not show row menu.
-        if ((A_EventInfo + 0) <= 0) {
+        Gui, Cockpit:Default
+        Gui, ListView, InstancesLv
+        row := A_EventInfo + 0
+        if (row <= 0) {
+            ; Keyboard context menu fallback; ignore mouse right-click on header/background.
+            if (!A_GuiX && !A_GuiY) {
+                row := LV_GetNext(0, "F")
+                if (!row)
+                    row := LV_GetNext(0)
+            }
+        }
+        if (row <= 0) {
             g_contextRow := 0
             return
         }
-        Gui, Cockpit:Default
-        Gui, ListView, InstancesLv
-        row := LV_GetNext(0, "F")
-        if (!row)
-            row := LV_GetNext(0)
-        if (row > 0) {
-            g_contextRow := row
-        } else {
-            g_contextRow := 0
-        }
+        g_contextRow := row
         Menu, CockpitRowMenu, Show
         return
     }
@@ -2071,8 +2064,9 @@ Cockpit_ColsApply:
     Cockpit_SaveColumnsPrefs()
     Cockpit_ClearColumnsWidthCache()
     g_lastLvRowSigs := []
-    Cockpit_ApplyColumnsToListView(true)
+    g_lvLastAppliedLayoutSig := ""
     Cockpit_RefreshBody()
+    Cockpit_ApplyColumnsToListView(true)
     botConfig.loadSettingsToConfig("ALL")
     Gui, CockpitCols:Hide
 return
@@ -3581,6 +3575,7 @@ CockpitGuiEscape:
     Cockpit_SaveWindowPosition("Main", WinExist())
     SetTimer, Agg_Tick, Off
     SetTimer, Cockpit_RefreshTicker, Off
+    Agg_SaveRuntimeState(true)
     ExitApp
 
 CockpitGuiSize:
@@ -3665,6 +3660,7 @@ Cockpit_Relayout(w, h, forcedInstN := 0) {
 ; When Instances (N) changes while Cockpit is open, retab page + ListView height + Events filter DDL (fixed-size window skips GuiSize).
 Cockpit_MaybeRelayoutForInstanceCount(instN) {
     global g_cockpitLastInstLayoutN, g_cockpitHwnd, GUI_W, GUI_H, botConfig
+        , LV_HWND, g_cockpitTabTopY, COCKPIT_TAB_STRIP, g_cockpitMinTabInner
     if (instN <= 0)
         instN := 1
     if (instN = g_cockpitLastInstLayoutN)
@@ -3674,6 +3670,15 @@ Cockpit_MaybeRelayoutForInstanceCount(instN) {
         return
     botConfig.loadSettingsToConfig("ALL")
     Gui, Cockpit:Default
+    if (LV_HWND) {
+        needLvH := Cockpit_MeasureLvHeight(LV_HWND, instN)
+        needInnerH := Max(needLvH + 16, g_cockpitMinTabInner)
+        newH := g_cockpitTabTopY + COCKPIT_TAB_STRIP + needInnerH + 10
+        if (newH > 0 && newH != GUI_H) {
+            GUI_H := newH
+            Gui, Cockpit:Show, NA w%GUI_W% h%GUI_H%
+        }
+    }
     Cockpit_Relayout(GUI_W, GUI_H, instN)
     Cockpit_UpdateEventFilterDdl(instN)
 }
@@ -3711,4 +3716,5 @@ Cockpit_UpdateEventFilterDdl(instN) {
 ~+F9::
     SetTimer, Agg_Tick, Off
     SetTimer, Cockpit_RefreshTicker, Off
+    Agg_SaveRuntimeState(true)
     ExitApp
