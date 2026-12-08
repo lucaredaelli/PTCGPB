@@ -9904,10 +9904,11 @@
                 return !!state.csvLoaded;
             }
 
-            async function persistAccountCardMarks(account) {
-                if (!account || !canPersistCardMarksToDisk()) {
-                    return { ok: false, skipped: true };
-                }
+            const _persistCardMarksTimers = new Map();
+            const _persistCardMarksInFlight = new Map();
+            const _persistCardMarksQueued = new Set();
+
+            async function _sendAccountCardMarksOnce(account) {
                 try {
                     const res = await fetch(DASHBOARD_ACCOUNT_CARD_MARKS_PATH, {
                         method: "POST",
@@ -9935,16 +9936,44 @@
                 }
             }
 
+            async function persistAccountCardMarks(account) {
+                if (!account || !canPersistCardMarksToDisk()) {
+                    return { ok: false, skipped: true };
+                }
+                const pendingTimer = _persistCardMarksTimers.get(account);
+                if (pendingTimer) {
+                    clearTimeout(pendingTimer);
+                    _persistCardMarksTimers.delete(account);
+                }
+                if (_persistCardMarksInFlight.has(account)) {
+                    _persistCardMarksQueued.add(account);
+                    return _persistCardMarksInFlight.get(account);
+                }
+                const run = (async () => {
+                    let result = await _sendAccountCardMarksOnce(account);
+                    while (_persistCardMarksQueued.has(account)) {
+                        _persistCardMarksQueued.delete(account);
+                        result = await _sendAccountCardMarksOnce(account);
+                    }
+                    return result;
+                })();
+                _persistCardMarksInFlight.set(account, run);
+                try {
+                    return await run;
+                } finally {
+                    _persistCardMarksInFlight.delete(account);
+                }
+            }
+
             function schedulePersistAccountCardMarks(account) {
                 if (!account || !canPersistCardMarksToDisk()) return;
-                let saver = _persistCardMarksSavers.get(account);
-                if (!saver) {
-                    saver = makeDebouncedSaver(() => {
-                        void persistAccountCardMarks(account);
-                    }, 450);
-                    _persistCardMarksSavers.set(account, saver);
-                }
-                saver();
+                const existing = _persistCardMarksTimers.get(account);
+                if (existing) clearTimeout(existing);
+                const timerId = setTimeout(() => {
+                    _persistCardMarksTimers.delete(account);
+                    void persistAccountCardMarks(account);
+                }, 450);
+                _persistCardMarksTimers.set(account, timerId);
             }
 
             function metadataHasCardMarksField(metadata, fieldNames) {
@@ -12907,12 +12936,12 @@
                 }
                 const fb = escapeHtml(info.imageUrlFallback);
                 if (variant === "visibility") {
-                    return `onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src='${fb}';}else{this.style.visibility='hidden';}"`;
+                    return `data-fb="${fb}" onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src=this.dataset.fb;}else{this.style.visibility='hidden';}"`;
                 }
                 if (variant === "simple") {
-                    return `onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src='${fb}';}else{this.style.display='none';}"`;
+                    return `data-fb="${fb}" onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src=this.dataset.fb;}else{this.style.display='none';}"`;
                 }
-                return `onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src='${fb}';}else{this.style.display='none';this.nextElementSibling&&this.nextElementSibling.classList.remove('hidden');}"`;
+                return `data-fb="${fb}" onerror="if(!this.dataset.cardImgFb){this.dataset.cardImgFb='1';this.src=this.dataset.fb;}else{this.style.display='none';this.nextElementSibling&&this.nextElementSibling.classList.remove('hidden');}"`;
             }
 
             function invalidateCardImageInfoCache() {
@@ -16329,10 +16358,11 @@
                                 pending += decoder.decode(value, {
                                     stream: true,
                                 });
-                                let newlineIdx = pending.indexOf("\n");
+                                let lineStart = 0;
+                                let newlineIdx = pending.indexOf("\n", lineStart);
                                 while (newlineIdx >= 0) {
-                                    let line = pending.slice(0, newlineIdx);
-                                    pending = pending.slice(newlineIdx + 1);
+                                    let line = pending.slice(lineStart, newlineIdx);
+                                    lineStart = newlineIdx + 1;
                                     if (
                                         line.length &&
                                         line.charCodeAt(line.length - 1) === 13
@@ -16340,7 +16370,7 @@
                                         line = line.slice(0, -1);
                                     }
                                     consumeLine(line);
-                                    newlineIdx = pending.indexOf("\n");
+                                    newlineIdx = pending.indexOf("\n", lineStart);
                                     if (
                                         lineIndex > 0 &&
                                         lineIndex % 4000 === 0
@@ -16351,6 +16381,9 @@
                                         );
                                     }
                                     await bootYieldForPaint();
+                                }
+                                if (lineStart > 0) {
+                                    pending = pending.slice(lineStart);
                                 }
                                 await bootYieldForPaint(true);
                             }
@@ -16420,7 +16453,7 @@
                                 bootEndStep(
                                     "fetch_summary",
                                     summary?.accountCount
-                                        ? `${formatNumber(summary.accountCount)} Accounts · ${formatBootDataSize(JSON.stringify(summary).length)}`
+                                        ? `${formatNumber(summary.accountCount)} Accounts`
                                         : "Received",
                                 );
                                 return summary;
@@ -16487,18 +16520,13 @@
                     const payload = await fetchDefaultJsonPayload(
                         DEFAULT_ACCOUNTS_DATA_PATH,
                     );
-                    const legacyPayloadSize = formatBootDataSize(
-                        JSON.stringify(payload).length,
-                    );
                     bootEndStep(
                         "fetch_legacy",
                         payload?.accountCount
-                            ? `${formatNumber(payload.accountCount)} Accounts · ${legacyPayloadSize}`
+                            ? `${formatNumber(payload.accountCount)} Accounts`
                             : "Received",
                     );
-                    if (legacyPayloadSize) {
-                        bootSetPath(`Legacy Bundle · ${legacyPayloadSize}`);
-                    }
+                    bootSetPath("Legacy Bundle");
                     const documents = Array.isArray(payload?.accounts)
                         ? payload.accounts
                         : [];
@@ -16987,6 +17015,7 @@
             }
 
             function applyFiltersAndRender() {
+                const filterToken = ++state.filterApplyToken;
                 state.displayLimit = state.pageSize;
                 clearAccountOverviewCache();
                 invalidateViewDomCacheForFilterChange();
@@ -17027,7 +17056,7 @@
                 }
 
                 if (state.rows.length > HEAVY_ROW_FILTER_THRESHOLD) {
-                    const token = ++state.filterApplyToken;
+                    const token = filterToken;
                     if (state.view === "rows" || state.view === "accounts") {
                         el.resultNote.textContent = "Filtering…";
                     }
@@ -20583,7 +20612,7 @@
                     .map((g) => {
                         const tilesHtml = buildWishlistTilesHtml(g.cardIds);
                         const iconHtml = g.iconUrl
-                            ? `<img class="catalog-section-logo" src="${escapeHtml(g.iconUrl)}" alt="${escapeHtml(g.label)}" title="${escapeHtml(g.label)}" loading="lazy" onerror="this.outerHTML='<div class=\\'catalog-section-title\\'>${escapeHtml(g.label).replace(/'/g, "\\'")}</div>'">`
+                            ? `<img class="catalog-section-logo" src="${escapeHtml(g.iconUrl)}" alt="${escapeHtml(g.label)}" title="${escapeHtml(g.label)}" data-fallback-label="${escapeHtml(g.label)}" loading="lazy" onerror="var d=document.createElement('div');d.className='catalog-section-title';d.textContent=this.dataset.fallbackLabel||'';this.replaceWith(d);">`
                             : `<div class="catalog-section-title">${escapeHtml(g.label)}</div>`;
                         return `<article class="wishlist-section panel" data-wishlist-section="${escapeHtml(g.code)}"><div class="catalog-section-head"><span></span><div class="catalog-section-logo-wrap">${iconHtml}</div><div class="catalog-section-meta">${formatNumber(g.cardIds.length)} ${pluralWord(g.cardIds.length, "card", "cards")}</div></div><div class="cards-grid">${tilesHtml}</div></article>`;
                     })
@@ -21115,13 +21144,11 @@
                     );
                     if (pinOrder !== 0) return pinOrder;
                     if (mode === "shinedust") {
-                        const aDust = Number.isFinite(a.shinedust)
-                            ? a.shinedust
-                            : Number.NEGATIVE_INFINITY;
-                        const bDust = Number.isFinite(b.shinedust)
-                            ? b.shinedust
-                            : Number.NEGATIVE_INFINITY;
-                        if (aDust !== bDust) return (aDust - bDust) * dir;
+                        const aMissing = !Number.isFinite(a.shinedust);
+                        const bMissing = !Number.isFinite(b.shinedust);
+                        if (aMissing !== bMissing) return aMissing ? 1 : -1;
+                        if (!aMissing && a.shinedust !== b.shinedust)
+                            return (a.shinedust - b.shinedust) * dir;
                     } else if (mode === "instance") {
                         const aInst = Number.parseInt(
                             String(a.instance || ""),
@@ -21141,13 +21168,11 @@
                         if (aInstText !== bInstText)
                             return aInstText.localeCompare(bInstText) * dir;
                     } else if (mode === "age") {
-                        const aAge = Number.isFinite(a.ageDays)
-                            ? a.ageDays
-                            : Number.POSITIVE_INFINITY;
-                        const bAge = Number.isFinite(b.ageDays)
-                            ? b.ageDays
-                            : Number.POSITIVE_INFINITY;
-                        if (aAge !== bAge) return (aAge - bAge) * dir;
+                        const aMissing = !Number.isFinite(a.ageDays);
+                        const bMissing = !Number.isFinite(b.ageDays);
+                        if (aMissing !== bMissing) return aMissing ? 1 : -1;
+                        if (!aMissing && a.ageDays !== b.ageDays)
+                            return (a.ageDays - b.ageDays) * dir;
                     } else if (
                         mode === "lastPulled" ||
                         mode === "firstPulled"
@@ -22307,18 +22332,28 @@
             async function drainAccountOverviewGridMountQueue() {
                 if (accountOverviewGridMountActive) return;
                 accountOverviewGridMountActive = true;
-                while (accountOverviewGridMountQueue.length) {
-                    const job = accountOverviewGridMountQueue.shift();
-                    if (
-                        job.body?.classList.contains("is-expanded") &&
-                        !job.body.dataset.rendered
-                    ) {
-                        await mountExpandableRowGrid(job.body, job.renderGrid);
+                try {
+                    while (accountOverviewGridMountQueue.length) {
+                        const job = accountOverviewGridMountQueue.shift();
+                        try {
+                            if (
+                                job.body?.isConnected &&
+                                job.body.classList.contains("is-expanded") &&
+                                !job.body.dataset.rendered
+                            ) {
+                                await mountExpandableRowGrid(
+                                    job.body,
+                                    job.renderGrid,
+                                );
+                            }
+                        } finally {
+                            job.resolve?.();
+                        }
+                        await raf();
                     }
-                    job.resolve?.();
-                    await raf();
+                } finally {
+                    accountOverviewGridMountActive = false;
                 }
-                accountOverviewGridMountActive = false;
             }
 
             function enqueueAccountOverviewGridMount(body, renderGrid) {
@@ -23034,14 +23069,19 @@
                 let startedAt = performance.now();
                 for (let i = 0; i < totalRows; i++) {
                     addRowToAccountOverviewMap(accountMap, rowsRef[i]);
-                    const nextStartedAt = await yieldAccountOverviewBuild(
-                        startedAt,
-                        token,
-                        rowsRef,
-                        `Preparing Account Overview (${formatNumber(i + 1)} / ${formatNumber(totalRows)} entries)...`,
-                    );
-                    if (nextStartedAt < 0) return null;
-                    startedAt = nextStartedAt;
+                    if (
+                        (i & 4095) === 0 &&
+                        performance.now() - startedAt >= ACCOUNT_OVERVIEW_CHUNK_MS
+                    ) {
+                        const nextStartedAt = await yieldAccountOverviewBuild(
+                            startedAt,
+                            token,
+                            rowsRef,
+                            `Preparing Account Overview (${formatNumber(i + 1)} / ${formatNumber(totalRows)} entries)...`,
+                        );
+                        if (nextStartedAt < 0) return null;
+                        startedAt = nextStartedAt;
+                    }
                 }
 
                 addTradePairingsToAccountOverviewMap(accountMap);
@@ -23061,14 +23101,19 @@
                         )
                     )
                         accounts.push(overviewAccount);
-                    const nextStartedAt = await yieldAccountOverviewBuild(
-                        startedAt,
-                        token,
-                        rowsRef,
-                        `Preparing Account Overview (${formatNumber(i + 1)} / ${formatNumber(rawAccounts.length)} accounts)...`,
-                    );
-                    if (nextStartedAt < 0) return null;
-                    startedAt = nextStartedAt;
+                    if (
+                        (i & 255) === 0 &&
+                        performance.now() - startedAt >= ACCOUNT_OVERVIEW_CHUNK_MS
+                    ) {
+                        const nextStartedAt = await yieldAccountOverviewBuild(
+                            startedAt,
+                            token,
+                            rowsRef,
+                            `Preparing Account Overview (${formatNumber(i + 1)} / ${formatNumber(rawAccounts.length)} accounts)...`,
+                        );
+                        if (nextStartedAt < 0) return null;
+                        startedAt = nextStartedAt;
+                    }
                 }
 
                 if (accountOverviewBuildCancelled(token, rowsRef)) return null;
@@ -23412,7 +23457,7 @@
                 const backTitle = options.backTitle || "Back to All Expansions";
                 const sectionIconUrl = getPackIconUrl(sectionCode);
                 const sectionLogoHtml = sectionIconUrl
-                    ? `<img class="catalog-section-logo" src="${escapeHtml(sectionIconUrl)}" alt="${escapeHtml(sectionLabel)}" title="${escapeHtml(sectionLabel)}" loading="lazy" onerror="this.outerHTML='<div class=\\'catalog-section-title\\'>${escapeHtml(sectionLabel).replace(/'/g, "\\'")}</div>'">`
+                    ? `<img class="catalog-section-logo" src="${escapeHtml(sectionIconUrl)}" alt="${escapeHtml(sectionLabel)}" title="${escapeHtml(sectionLabel)}" data-fallback-label="${escapeHtml(sectionLabel)}" loading="lazy" onerror="var d=document.createElement('div');d.className='catalog-section-title';d.textContent=this.dataset.fallbackLabel||'';this.replaceWith(d);">`
                     : `<div class="catalog-section-title">${escapeHtml(sectionLabel)}</div>`;
                 const bodyHtml = listInnerHtml
                     ? `<div class="${listClass}">${listInnerHtml}</div>`
@@ -23539,7 +23584,7 @@
                             ).length;
                             const sectionIconUrl = getPackIconUrl(section.code);
                             const sectionLogoHtml = sectionIconUrl
-                                ? `<img class="catalog-section-logo" src="${escapeHtml(sectionIconUrl)}" alt="${escapeHtml(section.label)}" title="${escapeHtml(section.label)}" loading="lazy" onerror="this.outerHTML='<div class=\\'catalog-section-title\\'>${escapeHtml(section.label).replace(/'/g, "\\'")}</div>'">`
+                                ? `<img class="catalog-section-logo" src="${escapeHtml(sectionIconUrl)}" alt="${escapeHtml(section.label)}" title="${escapeHtml(section.label)}" data-fallback-label="${escapeHtml(section.label)}" loading="lazy" onerror="var d=document.createElement('div');d.className='catalog-section-title';d.textContent=this.dataset.fallbackLabel||'';this.replaceWith(d);">`
                                 : `<div class="catalog-section-title">${escapeHtml(section.label)}</div>`;
                             return `<article class="catalog-section panel"><div class="catalog-section-head"><span></span><div class="catalog-section-logo-wrap">${sectionLogoHtml}</div><div class="catalog-section-meta">${formatNumber(ownedInSection)}/${formatNumber(section.cards.length)} registered</div></div><div class="cards-grid">${cardsHtml}</div></article>`;
                         })

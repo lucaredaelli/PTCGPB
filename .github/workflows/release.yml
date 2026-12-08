@@ -46,6 +46,7 @@ jobs:
       - name: Build carddb helper
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           Push-Location Helper/carddb_src
           cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
@@ -55,6 +56,7 @@ jobs:
       - name: Build cardimage helper
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           Push-Location Helper/cardimage_src
           cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
