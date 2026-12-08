@@ -299,7 +299,15 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         Some(Value::Object(obj)) => {
             json_i64_value(&Value::Object(obj.clone()), &["value", "Value", "amount"])
         }
-        Some(other) => json_i64_value(other, &[]),
+        Some(other) => other
+            .as_i64()
+            .or_else(|| other.as_u64().and_then(|v| i64::try_from(v).ok()))
+            .or_else(|| {
+                other
+                    .as_str()
+                    .and_then(|s| s.trim().replace(',', "").parse::<i64>().ok())
+            })
+            .unwrap_or(0),
         None => 0,
     };
 

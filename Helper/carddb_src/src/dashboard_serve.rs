@@ -404,8 +404,7 @@ fn notify_legacy_shutdown(client: &reqwest::Client, legacy_port: u16) {
 }
 
 fn with_conn<T>(root: &Path, f: impl FnOnce(&rusqlite::Connection) -> Result<T>) -> Result<T> {
-    let conn = crate::dashboard_db::open_connection_public(root)?;
-    crate::dashboard_db::init_schema_public(&conn)?;
+    let conn = crate::dashboard_db::open_read_or_init_connection(root)?;
     f(&conn)
 }
 
@@ -483,16 +482,9 @@ fn read_ui_prefs(root: &Path) -> DashboardUiPrefs {
 
 fn write_ui_prefs(root: &Path, prefs: &DashboardUiPrefs) -> Result<()> {
     let path = ui_prefs_path(root);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("Could not create {:?}", parent))?;
-    }
     let json = serde_json::to_string_pretty(prefs).context("Could not serialize ui prefs")?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes())
-        .with_context(|| format!("Could not write {:?}", tmp))?;
-    std::fs::rename(&tmp, &path)
-        .with_context(|| format!("Could not replace {:?}", path))?;
+    crate::write_file_atomic(&path, json.as_bytes())
+        .with_context(|| format!("Could not write {:?}", path))?;
     Ok(())
 }
 
@@ -610,9 +602,27 @@ async fn post_database_index_ensure(
         };
     }
 
-    let result = tokio::task::spawn_blocking(move || ensure_dashboard_db(&root, Some(progress)))
+    let progress_for_err = state.db_progress.clone();
+    let result = match tokio::task::spawn_blocking(move || ensure_dashboard_db(&root, Some(progress)))
         .await
-        .context("database index ensure join failed")??;
+        .context("database index ensure join failed")
+    {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) => {
+            let mut live = progress_for_err.lock().unwrap_or_else(|e| e.into_inner());
+            live.phase = "error".into();
+            live.message = "SQLite index update failed.".into();
+            live.error = Some(err.to_string());
+            return Err(err.into());
+        }
+        Err(err) => {
+            let mut live = progress_for_err.lock().unwrap_or_else(|e| e.into_inner());
+            live.phase = "error".into();
+            live.message = "SQLite index update failed.".into();
+            live.error = Some(err.to_string());
+            return Err(err.into());
+        }
+    };
 
     Ok(json_response(serde_json::to_value(result)?))
 }
@@ -662,9 +672,6 @@ async fn get_dashboard_rows_compat(State(state): State<ServeState>) -> Result<Re
         let stream_result = stream_dashboard_rows_ndjson(root.clone(), tx);
         if let Err(err) = stream_result {
             eprintln!("dashboard rows stream failed: {err}");
-        }
-        if let Err(err) = checkpoint_dashboard_db(&root) {
-            eprintln!("dashboard db checkpoint after rows stream failed: {err}");
         }
     });
     Ok((

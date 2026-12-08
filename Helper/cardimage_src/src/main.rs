@@ -15,7 +15,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::fs;
 
@@ -81,11 +80,26 @@ async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     fs::write(&tmp, bytes)
         .await
         .with_context(|| format!("Could not write temporary file {:?}", tmp))?;
-    if let Err(err) = fs::rename(&tmp, path).await {
-        let _ = fs::remove_file(&tmp).await;
-        return Err(err).with_context(|| format!("Could not move {:?} to {:?}", tmp, path));
+    let mut last_err = None;
+    for attempt in 0..8 {
+        match fs::rename(&tmp, path).await {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::PermissionDenied && attempt < 7 => {
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp).await;
+                return Err(err)
+                    .with_context(|| format!("Could not move {:?} to {:?}", tmp, path));
+            }
+        }
     }
-    Ok(())
+    let _ = fs::remove_file(&tmp).await;
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(ErrorKind::PermissionDenied, "rename failed after retries")
+    }))
+    .with_context(|| format!("Could not move {:?} to {:?}", tmp, path))
 }
 
 struct DownloadLock {
@@ -98,7 +112,7 @@ impl Drop for DownloadLock {
     }
 }
 
-fn acquire_download_lock(path: &Path) -> anyhow::Result<DownloadLock> {
+async fn acquire_download_lock(path: &Path) -> anyhow::Result<DownloadLock> {
     let lock_path = path.with_extension("json.download.lock");
     let started = Instant::now();
     loop {
@@ -109,11 +123,16 @@ fn acquire_download_lock(path: &Path) -> anyhow::Result<DownloadLock> {
         {
             Ok(_) => return Ok(DownloadLock { path: lock_path }),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                if started.elapsed() >= Duration::from_secs(60) {
+                let stale_by_mtime = stdfs::metadata(&lock_path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+                    .is_some_and(|age| age >= Duration::from_secs(60));
+                if stale_by_mtime || started.elapsed() >= Duration::from_secs(60) {
                     stdfs::remove_file(&lock_path).ok();
                     continue;
                 }
-                thread::sleep(Duration::from_millis(250));
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
             Err(err) => {
                 return Err(err)
@@ -138,15 +157,13 @@ async fn download_cardmap(path: &Path, force: bool) -> anyhow::Result<String> {
         }
     }
 
-    let _lock = acquire_download_lock(path)?;
+    let _lock = acquire_download_lock(path).await?;
     if !force {
         if let Ok(data) = fs::read_to_string(path).await {
             if !data.is_empty() {
                 return Ok(data);
             }
         }
-    } else {
-        fs::remove_file(path).await.ok();
     }
 
     let client = build_http_client(None)?;

@@ -95,12 +95,11 @@ pub fn rebuild_dashboard_db_with_progress(
         p.total = 0;
         p.error = None;
     });
-    remove_database_files(root)?;
+    let _ = remove_database_files(root);
     fs::create_dir_all(dashboard_cache_dir(root))?;
     let mut conn = open_connection(root)?;
     init_schema(&conn)?;
     let stats = index_all_sources(root, &mut conn, progress.as_ref(), started)?;
-    checkpoint_database(&conn)?;
     touch_progress(&progress, |p| {
         p.phase = "checkpoint".into();
         p.message = "Finalizing SQLite index…".into();
@@ -123,8 +122,9 @@ pub fn sync_dashboard_db_if_dirty(root: &Path) -> Result<bool> {
     }
     let conn = open_read_connection(root)?;
     let paths = crate::gather_dashboard_paths(root)?;
-    let dirty = find_dirty_sources(&conn, &paths)?;
-    if dirty.is_empty() {
+    let (dirty, existing_source_count) = find_dirty_sources_with_count(&conn, &paths)?;
+    let has_orphan_source = existing_source_count > paths.len().saturating_sub(dirty.len());
+    if dirty.is_empty() && !has_orphan_source {
         return Ok(false);
     }
     drop(conn);
@@ -621,14 +621,6 @@ pub fn export_account_card_marks_payload(root: &Path) -> Result<Value> {
     }))
 }
 
-pub fn open_connection_public(root: &Path) -> Result<Connection> {
-    open_connection(root)
-}
-
-pub fn init_schema_public(conn: &Connection) -> Result<()> {
-    init_schema(conn)
-}
-
 fn open_read_connection(root: &Path) -> Result<Connection> {
     let db_path = dashboard_db_path(root);
     let conn = Connection::open_with_flags(
@@ -642,7 +634,7 @@ fn open_read_connection(root: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-fn open_read_or_init_connection(root: &Path) -> Result<Connection> {
+pub fn open_read_or_init_connection(root: &Path) -> Result<Connection> {
     if dashboard_db_path(root).exists() {
         if let Ok(conn) = open_read_connection(root) {
             return Ok(conn);
@@ -1006,14 +998,6 @@ fn index_all_sources(
         stats.skipped_count = skipped;
         stats
     })
-}
-
-fn find_dirty_sources(
-    conn: &Connection,
-    paths: &[(String, PathBuf)],
-) -> Result<Vec<(String, PathBuf)>> {
-    let (dirty, _) = find_dirty_sources_with_count(conn, paths)?;
-    Ok(dirty)
 }
 
 fn find_dirty_sources_with_count(

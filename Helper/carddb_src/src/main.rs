@@ -4129,14 +4129,13 @@ fn download_cardmap(root: &Path, path: &Path, force: bool) -> Result<()> {
         return Ok(());
     }
 
-    if force {
-        fs::remove_file(path).ok();
-    }
+    let tmp_path = path.with_file_name(format!("cardmap.{}.download.tmp", std::process::id()));
+    let _ = fs::remove_file(&tmp_path);
 
     let script = format!(
         "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'",
         CARDMAP_URL,
-        path.to_string_lossy().replace('\'', "''")
+        tmp_path.to_string_lossy().replace('\'', "''")
     );
     let status = ProcessCommand::new("powershell")
         .args([
@@ -4147,11 +4146,19 @@ fn download_cardmap(root: &Path, path: &Path, force: bool) -> Result<()> {
             &script,
         ])
         .status()
-        .with_context(|| format!("Could not download cardmap.json to {:?}", path))?;
+        .with_context(|| format!("Could not download cardmap.json to {:?}", tmp_path))?;
 
-    if !status.success() || !path.exists() || fs::metadata(&path)?.len() == 0 {
+    if !status.success() || !tmp_path.exists() || fs::metadata(&tmp_path)?.len() == 0 {
+        let _ = fs::remove_file(&tmp_path);
         anyhow::bail!("Could not download cardmap.json from {}", CARDMAP_URL);
     }
+
+    let content = fs::read_to_string(&tmp_path)
+        .with_context(|| format!("Could not read downloaded cardmap.json from {:?}", tmp_path))?;
+    let _ = fs::remove_file(&tmp_path);
+    serde_json::from_str::<Value>(content.trim_start_matches('\u{feff}'))
+        .context("Downloaded cardmap.json was not valid JSON")?;
+    write_file_atomic(path, content.as_bytes())?;
 
     append_carddb_log(root, &format!("downloaded cardmap.json to {:?}", path));
     Ok(())
