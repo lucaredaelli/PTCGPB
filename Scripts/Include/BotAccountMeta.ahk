@@ -4,16 +4,19 @@ SetBeginnerMissionsDone() {
     global session
 
     session.get("missionDoneList")["beginnerMissionsDone"] := 1
+    flagHSet := false
     deviceAccount := GetCurrentDeviceAccountForMetadata()
     if (deviceAccount != "") {
         AccountMetadata_SetLastLoggedInNow(deviceAccount, session.get("scriptName"), session.get("accountFileName"))
-        if (session.get("accountFileName") != "")
+        if (session.get("accountFileName") != "") {
             AccountMetadata_SetFlag(session.get("scriptName"), session.get("accountFileName"), "H", 1)
+            flagHSet := true
+        }
     }
 
     if (session.get("injectMethod") && session.get("loadedAccount")) {
         setMetaData()
-        if (session.get("accountFileName") != "")
+        if (!flagHSet && session.get("accountFileName") != "")
             AccountMetadata_SetFlag(session.get("scriptName"), session.get("accountFileName"), "H", 1)
     }
 }

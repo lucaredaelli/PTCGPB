@@ -58,10 +58,15 @@ DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3, declineResumeB
         }
 
         size := GetDownloadFolderSizeKB()
-        if (size > lastSize) {
-            lastSize := size
-            lastChange := A_TickCount
-            grew := true
+        if (size >= 0) {
+            if (lastSize < 0) {
+                lastSize := size
+                lastChange := A_TickCount
+            } else if (size > lastSize) {
+                lastSize := size
+                lastChange := A_TickCount
+                grew := true
+            }
         }
 
         stalledSeconds := (A_TickCount - lastChange) // 1000

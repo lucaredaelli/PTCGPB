@@ -5,6 +5,7 @@ killAHK(scriptName := "")
     killed := 0
 
     if(scriptName != "") {
+        prevHidden := A_DetectHiddenWindows
         DetectHiddenWindows, On
         killedPIDs := {}
         killState := {hardKilled: false}
@@ -16,6 +17,7 @@ killAHK(scriptName := "")
         ; mouse-move over it. Sweep the notification area so ghosts clear.
         if (killState.hardKilled)
             RefreshTrayIcons()
+        DetectHiddenWindows, %prevHidden%
     }
 
     return killed
@@ -26,12 +28,14 @@ checkAHK(scriptName := "")
     cnt := 0
 
     if(scriptName != "") {
+        prevHidden := A_DetectHiddenWindows
         DetectHiddenWindows, On
         seenPIDs := {}
         cnt += countAHKWindowsByClass(scriptName, "AutoHotkey", seenPIDs)
         cnt += countAHKWindowsByClass(scriptName, "#32770", seenPIDs)
         cnt += countAHKWindowsByClass(scriptName, "ConsoleWindowClass", seenPIDs)
         cnt += countAHKProcessesByCommandLine(scriptName, seenPIDs)
+        DetectHiddenWindows, %prevHidden%
     }
 
     return cnt

@@ -16,6 +16,8 @@ Instances := botConfig.get("Instances")
 runMain := botConfig.get("runMain")
 Mains := botConfig.get("Mains")
 mumuFolder := getMuMuFolder()
+if (mumuFolder = "" || !FileExist(mumuFolder))
+    ExitApp
 
 ; Loop through each instance, check if it's started, and start it if it's not
 launched := 0

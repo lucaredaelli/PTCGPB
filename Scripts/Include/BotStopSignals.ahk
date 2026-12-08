@@ -10,18 +10,30 @@ PersistStopAfterRunIfNeeded() {
 StopAllInstances() {
     global botConfig
 
+    prevHidden := A_DetectHiddenWindows
+    prevMatch := A_TitleMatchMode
     DetectHiddenWindows, On
     SetTitleMatchMode, 2  ; Match if title CONTAINS the string (needed for full paths)
 
-    ; Close Main.ahk first
-    WinClose, Main.ahk ahk_class AutoHotkey
+    ; Close Main.ahk and Main2..MainN.ahk first
+    WinClose, \Main.ahk ahk_class AutoHotkey
+    mains := botConfig.get("Mains") + 0
+    if (mains > 1) {
+        Loop, % mains - 1 {
+            mainIdx := A_Index + 1
+            WinClose, % "\Main" . mainIdx . ".ahk ahk_class AutoHotkey"
+        }
+    }
 
     ; Close all numbered instances (2 through Instances, skip 1 which is us)
     Loop, % botConfig.get("Instances") {
         if (A_Index != 1) {
-            WinClose, % A_Index ".ahk ahk_class AutoHotkey"
+            WinClose, % "\" . A_Index . ".ahk ahk_class AutoHotkey"
         }
     }
+
+    DetectHiddenWindows, %prevHidden%
+    SetTitleMatchMode, %prevMatch%
 
     ; Finally exit this instance
     CleanupBeforeExit()
@@ -29,9 +41,11 @@ StopAllInstances() {
 }
 
 OnMonitorWake(wParam, lParam, msg, hwnd) {
-    global session
+    SetTimer, OnMonitorWakeDeferred, -3000
+}
 
-    DelayH(3000)
+OnMonitorWakeDeferred() {
+    global session
     FixInstanceScreen(session.get("scriptName"))
 }
 
@@ -48,6 +62,8 @@ OnStopAfterRunMessage(wParam, lParam, msg, hwnd) {
 SignalStopAfterRun() {
     global botConfig
 
+    prevHidden := A_DetectHiddenWindows
+    prevMatch := A_TitleMatchMode
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
 
@@ -55,13 +71,16 @@ SignalStopAfterRun() {
     Loop, % botConfig.get("Instances") {
         if (A_Index != 1) {
             ; Find the window for this instance
-            WinGet, targetHwnd, ID, % A_Index ".ahk ahk_class AutoHotkey"
+            WinGet, targetHwnd, ID, % "\" . A_Index . ".ahk ahk_class AutoHotkey"
             if (targetHwnd) {
                 ; Send custom message (0x500) to signal "stop after run"
                 PostMessage, 0x500, 0, 0,, ahk_id %targetHwnd%
             }
         }
     }
+
+    DetectHiddenWindows, %prevHidden%
+    SetTitleMatchMode, %prevMatch%
 }
 
 CleanupBeforeExit(){

@@ -139,6 +139,27 @@ procError_NoSaveData(){
         message .= "`nSome account files could not be archived:" . archiveErrors
 
     LogToDiscord(message,, true,,, botConfig.get("heartBeatOwnerWebHookURL"))
+
+    ; Clear stuck/recovery state and emulator account XML so reload injects a fresh account
+    ; instead of re-launching the banned account in an infinite loop.
+    if (session.get("scriptIniFile") != "")
+        IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
+    if (IsFunc("ClearLoadedAccountRecovery")) {
+        clearRecFn := Func("ClearLoadedAccountRecovery")
+        clearRecFn.Call()
+    }
+    if (IsFunc("ClearFriendCleanupPending")) {
+        clearFrFn := Func("ClearFriendCleanupPending")
+        clearFrFn.Call()
+    }
+    try {
+        adbWriteRaw("rm -f /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml")
+        if (IsFunc("DeviceAccountCache_Invalidate")) {
+            invFn := Func("DeviceAccountCache_Invalidate")
+            invFn.Call()
+        }
+    }
+
     LogInfo("Restarted game. Reason: Banned account found")
     SafeReload("Banned account found")
     return

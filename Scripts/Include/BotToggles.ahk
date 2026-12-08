@@ -118,19 +118,19 @@ ToggleDevMode() {
         buttonWidth := 40
 
         guiSuffix := session.get("winTitle")
-        Gui, DevMode%guiID%:Destroy
-        Gui, DevMode%guiID%:New, +Owner%OwnerWND% +LastFound
-        Gui, DevMode%guiID%:Font, s5 cGray Norm Bold, Segoe UI  ; Normal font for input labels
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 0) . " y0 w" . buttonWidth . " h25 gbboxScript", bound box
+        Gui, DevMode%guiSuffix%:Destroy
+        Gui, DevMode%guiSuffix%:New, +Owner%OwnerWND% +LastFound
+        Gui, DevMode%guiSuffix%:Font, s5 cGray Norm Bold, Segoe UI  ; Normal font for input labels
+        Gui, DevMode%guiSuffix%:Add, Button, % "x" . (buttonWidth * 0) . " y0 w" . buttonWidth . " h25 gbboxScript", bound box
 
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 1) . " y0 w" . buttonWidth . " h25 gbboxNpauseScript", bbox pause
+        Gui, DevMode%guiSuffix%:Add, Button, % "x" . (buttonWidth * 1) . " y0 w" . buttonWidth . " h25 gbboxNpauseScript", bbox pause
 
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 2) . " y0 w" . buttonWidth . " h25 gscreenshotscript", screen grab
-        ;Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 3) . " y0 w" . buttonWidth . " h25 gStartStopRecording", Start Recording
+        Gui, DevMode%guiSuffix%:Add, Button, % "x" . (buttonWidth * 2) . " y0 w" . buttonWidth . " h25 gscreenshotscript", screen grab
+        ;Gui, DevMode%guiSuffix%:Add, Button, % "x" . (buttonWidth * 3) . " y0 w" . buttonWidth . " h25 gStartStopRecording", Start Recording
 
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 0) . " y" . (25 + 5) " w" . buttonWidth . " h25 gLogout", Logout
+        Gui, DevMode%guiSuffix%:Add, Button, % "x" . (buttonWidth * 0) . " y" . (25 + 5) " w" . buttonWidth . " h25 gLogout", Logout
 
-        Gui, DevMode%guiID%:Show, x%x4% y%y4% w250 h100, % "Dev Mode" session.get("winTitle")
+        Gui, DevMode%guiSuffix%:Show, x%x4% y%y4% w250 h100, % "Dev Mode" session.get("winTitle")
 
     }
     catch e {

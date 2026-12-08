@@ -126,9 +126,16 @@ CollectionModeNew:
     Gui, CollectionMode:Destroy
 return
 
+CollectionModeGuiClose:
+CollectionModeGuiEscape:
+    global collectionModeChoice
+    collectionModeChoice := ""
+    Gui, CollectionMode:Destroy
+return
+
 CollectionPickOk:
     global collectionImportChoice, CollectionImportExisting
-    Gui, CollectionPick:Submit
+    Gui, CollectionPick:Submit, NoHide
     selectedName := CollectionImportExisting
     profiles := Collection_ListProfiles()
     choice := { ok: true, mode: "existing", key: "", displayName: selectedName }
@@ -148,6 +155,8 @@ CollectionPickOk:
 return
 
 CollectionPickCancel:
+CollectionPickGuiClose:
+CollectionPickGuiEscape:
     global collectionImportChoice
     collectionImportChoice := { ok: false }
     Gui, CollectionPick:Destroy
@@ -184,7 +193,7 @@ ExportGameHistoryToFile(ByRef localPath) {
     adbWriteRaw("cp -f " . remotePath . " " . sdcardPath)
 
     LogTrace("Pulling history file to " . localPath, "ADB.txt")
-    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide
+    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide UseErrorLevel
     adbWriteRaw("rm -f " . remotePath . " " . sdcardPath)
 
     if (!FileExist(localPath)) {
@@ -246,13 +255,15 @@ ImportMainCollection(instanceName := "") {
         FileCreateDir, %collectionsDir%
 
     importArgs := """" . helperPath . """ --root """ . root . """ import-collection --device-account """ . deviceAccount . """ --input """ . localPath . """ --instance """ . instanceName . """"
-    if (target.mode = "new")
-        importArgs .= " --name """ . target.displayName . """"
-    else
+    if (target.mode = "new") {
+        safeDisplayName := Trim(StrReplace(target.displayName, """", ""))
+        importArgs .= " --name """ . safeDisplayName . """"
+    } else {
         importArgs .= " --into """ . target.key . """"
+    }
 
     LogDebug("Importing collection with carddb: " . target.displayName)
-    RunWait, %importArgs%,, Hide
+    RunWait, %importArgs%,, Hide UseErrorLevel
     if (ErrorLevel) {
         CreateStatusMessage("Import failed: carddb import-collection error.")
         LogWarn("ImportMainCollection carddb import-collection failed ErrorLevel=" . ErrorLevel)

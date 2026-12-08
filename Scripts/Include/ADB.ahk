@@ -169,6 +169,7 @@ findAdbPorts() {
     ; Loop through all directories in the base folder
     Loop, Files, %mumuFolder%, D  ; D flag to include directories only
     {
+        adbPortValue := ""
         folder := A_LoopFileFullPath
         configFolder := folder "\configs"  ; The config folder inside each directory
 
@@ -212,6 +213,19 @@ findAdbPorts() {
     ADB_LogTrace("findAdbPorts finished without match")
 }
 
+ADB_QuotedPath() {
+    global session
+    p := session.get("adbPath")
+    return (SubStr(p, 1, 1) = """") ? p : """" . p . """"
+}
+
+ADB_CmdRet(cmd) {
+    try
+        return CmdRet(cmd)
+    catch e
+        return ""
+}
+
 RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
     prof := Prof_Scope(A_ThisFunc)
     global session
@@ -231,12 +245,13 @@ RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
 
             session.set("adbPort", newPort)
             ip := AdbAddress()
+            quotedAdb := ADB_QuotedPath()
             if (oldPort && oldAddress != ip)
-                CmdRet(session.get("adbPath") . " disconnect " . oldAddress)
+                ADB_CmdRet(quotedAdb . " disconnect " . oldAddress)
 
-            connectionResult := CmdRet(session.get("adbPath") . " connect " . ip)
+            connectionResult := ADB_CmdRet(quotedAdb . " connect " . ip)
             if (InStr(connectionResult, "connected to " . ip) || InStr(connectionResult, "already connected to " . ip)) {
-                shellResult := CmdRet(session.get("adbPath") . " -s " . ip . " shell echo ready")
+                shellResult := ADB_CmdRet(quotedAdb . " -s " . ip . " shell echo ready")
                 if (InStr(shellResult, "ready")) {
                     ADB_CloseShell()
                     session.set("adbRootCheckedPort", "")
@@ -267,45 +282,45 @@ ConnectAdb() {
     global session
 
     MaxRetries := 5
-    RetryCount := 1
-    connected := false
     ip := AdbAddress() ; Specify the connection IP:port
+    quotedAdb := ADB_QuotedPath()
 
     CreateStatusMessage("Connecting to ADB...",,,, false)
     ADB_LogTrace("ConnectAdb starting ip=" . ip . " maxRetries=" . MaxRetries)
 
     Loop %MaxRetries% {
-        ; Attempt to connect using CmdRet
-        ADB_LogTrace("ConnectAdb attempt " . RetryCount . "/" . MaxRetries)
-        connectionResult := CmdRet(session.get("adbPath") . " connect " . ip)
+        attempt := A_Index
+        ADB_LogTrace("ConnectAdb attempt " . attempt . "/" . MaxRetries)
+        connectionResult := ADB_CmdRet(quotedAdb . " connect " . ip)
         ADB_LogTrace("ConnectAdb result=" . Trim(connectionResult))
 
-        ; Check for successful connection in the output
-        if InStr(connectionResult, "connected to " . ip) {
-            connected := true
+        if (InStr(connectionResult, "connected to " . ip)) {
             CreateStatusMessage("ADB connected successfully.",,,, false)
             ADB_LogTrace("ConnectAdb connected successfully")
             return true
-        } else {
-            RetryCount++
-            CreateStatusMessage("ADB connection failed.`nRetrying (" . RetryCount . "/" . MaxRetries . ")...",,,, false)
-            Sleep, 2000
         }
 
-        if !connected {
-            ADB_LogTrace("ConnectAdb disconnect/reconnect cycle starting")
-            disconnectionResult := CmdRet(session.get("adbPath") . " disconnect " . AdbAddress())
-            connectionResult := CmdRet(session.get("adbPath") . " connect " . AdbAddress())
-            LogWarn("[" . A_ScriptName . "] ADB connection failed in ConnectAdb. Bot is reconnecting to ADB.(" . RetryCount . "/" . MaxRetries . ") Connection result: " . connectionResult, "ADB.txt")
+        CreateStatusMessage("ADB connection failed.`nRetrying (" . attempt . "/" . MaxRetries . ")...",,,, false)
+        Sleep, 2000
 
-            if (RetryCount > MaxRetries) {
-                LogError("[" . A_ScriptName . "] ConnectAdb exceeded max retries", "ADB.txt")
-                if (Debug)
-                    CreateStatusMessage("Failed to connect to ADB after multiple retries. Please check your emulator and port settings.")
-                else
-                    CreateStatusMessage("Failed to connect to ADB.",,,, false)
-                SafeReload("ADB connect failed")
-            }
+        ADB_LogTrace("ConnectAdb disconnect/reconnect cycle starting")
+        ADB_CmdRet(quotedAdb . " disconnect " . ip)
+        connectionResult := ADB_CmdRet(quotedAdb . " connect " . ip)
+        if (InStr(connectionResult, "connected to " . ip)) {
+            CreateStatusMessage("ADB connected successfully.",,,, false)
+            ADB_LogTrace("ConnectAdb reconnected successfully on attempt " . attempt)
+            return true
+        }
+
+        LogWarn("[" . A_ScriptName . "] ADB connection failed in ConnectAdb. Bot is reconnecting to ADB.(" . attempt . "/" . MaxRetries . ") Connection result: " . connectionResult, "ADB.txt")
+
+        if (attempt >= MaxRetries) {
+            LogError("[" . A_ScriptName . "] ConnectAdb exceeded max retries", "ADB.txt")
+            if (Debug)
+                CreateStatusMessage("Failed to connect to ADB after multiple retries. Please check your emulator and port settings.")
+            else
+                CreateStatusMessage("Failed to connect to ADB.",,,, false)
+            SafeReload("ADB connect failed")
         }
     }
 }
@@ -456,10 +471,10 @@ waitUntilActivatePTCGPApp(){
     global session, Debug
 
     session.set("baseTime", A_TickCount)
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := ADB_QuotedPath() . " -s " . AdbAddress()
     ADB_LogTrace("waitUntilActivatePTCGPApp started")
     Loop, {
-        result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+        result := ADB_CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
         ADB_LogTrace("waitUntilActivatePTCGPApp focus=" . Trim(result))
         if (InStr(result, "jp.pokemon.pokemontcgp"))
             break
@@ -751,10 +766,10 @@ isPTCGPAppInFocus() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
+    adbCommand := ADB_QuotedPath() . " -s " . AdbAddress()
+    result := ADB_CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
     if (result = "")
-        result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+        result := ADB_CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
     return InStr(result, "jp.pokemon.pokemontcgp")
 }
@@ -865,8 +880,8 @@ isTerminatePTCGPHelperApp(){
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell pidof ptcgpb")
+    adbCommand := ADB_QuotedPath() . " -s " . AdbAddress()
+    result := ADB_CmdRet(adbCommand . " shell pidof ptcgpb")
     ADB_LogTrace("isTerminatePTCGPHelperApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
         return false
@@ -879,8 +894,8 @@ isTerminatePTCGPApp() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
+    adbCommand := ADB_QuotedPath() . " -s " . AdbAddress()
+    result := ADB_CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
     ADB_LogTrace("isTerminatePTCGPApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
         return false
