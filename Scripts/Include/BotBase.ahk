@@ -317,6 +317,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
     ; in injection mode, we dont need to reload
 
     Loop {
+        accountMeta := ""
         clearMissionCache()
         session.set("isReloadAfterAddFriends", false)
         session.set("favEnteredFromHome", false)
@@ -640,8 +641,10 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         if(botConfig.get("deleteMethod") = "Inject Wonderpick 96P+"){
             if(session.get("friendsAdded") == false){
+                session.set("failSafe", A_TickCount)
+                failSafeTime := 0
                 Loop {
-                    if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0))
+                    if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, failSafeTime))
                         break
                     else{
                         adbClick_wbb(40, 516)
@@ -649,6 +652,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                         adbClick_wbb(175, 445)
                         DelayH(500)
                     }
+                    failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
                 }
             }
             if(!session.get("isReloadAfterAddFriends")) {
@@ -1894,6 +1898,7 @@ GoToMain() {
             Loop, {
                 adbInputEvent("111") ;send ESC
                 Delay(3)
+                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
 
                 if(FindOrLoseImage("Common_ShopButtonInMain", 0, failSafeTime))
                     break

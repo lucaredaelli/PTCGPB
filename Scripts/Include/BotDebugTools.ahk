@@ -164,7 +164,7 @@ Screenshot(fileType := "Valid", subDir := "", ByRef fileName := "") {
         if !FileExist(fileDir)
             FileCreateDir, %fileDir%
     }
-    if (filename = "PACKSTATS") {
+    if (fileType = "PACKSTATS") {
         fileDir .= "\temp"
         if !FileExist(fileDir)
             FileCreateDir, %fileDir%
@@ -172,7 +172,7 @@ Screenshot(fileType := "Valid", subDir := "", ByRef fileName := "") {
 
     ; File path for saving the screenshot locally
     fileName := A_Now . "_" . session.get("scriptName") . "_" . fileType . "_" . session.get("packsInPool") . "_packs.png"
-    if (filename = "PACKSTATS")
+    if (fileType = "PACKSTATS")
         fileName := "packstats_temp.png"
     filePath := fileDir "\" . fileName
 
@@ -198,7 +198,7 @@ Screenshot(fileType := "Valid", subDir := "", ByRef fileName := "") {
     Gdip_SaveBitmapToFile(pBitmap, filePath)
 
     ; Don't dispose pBitmap if it's a PACKSTATS screenshot
-    if (filename != "PACKSTATS") {
+    if (fileType != "PACKSTATS") {
         Gdip_DisposeImage(pBitmap)
         return filePath
     }

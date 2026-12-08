@@ -1555,7 +1555,7 @@ BotBattleTutorial_Run() {
         }
         ; OCR is slow (~1.5s) - check numbers periodically, not per tap
         if (A_TickCount >= nextOcr) {
-            if (BTT_HubNumbersVisible())
+            if (BTT_HubNumbersVisible() > 0)
                 break
             nextOcr := A_TickCount + 1500
         }

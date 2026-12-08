@@ -62,6 +62,27 @@ CheckCardLoading(totalCardsInPack){
     return loadedCount > 0
 }
 
+WaitForCardsLoaded(totalCardsInPack, context := "") {
+    global session
+
+    if (session.get("cardsLoadedForCurrentPack"))
+        return
+
+    cardLoadStart := A_TickCount
+    Loop {
+        if (CheckCardLoading(totalCardsInPack))
+            break
+        if ((A_TickCount - cardLoadStart) >= 30000) {
+            LogWarn("CheckCardLoading timed out after 30s" . (context != "" ? " (" . context . ")" : "") . " | totalCardsInPack=" . totalCardsInPack)
+            break
+        }
+        ErrorCheckInScreen(0)
+        Delay(1)
+    }
+    Delay(1)
+    session.set("cardsLoadedForCurrentPack", true)
+}
+
 ;-------------------------------------------------------------------------------
 ; AnalysisBorder - Find card borders of specific type in pack
 ;-------------------------------------------------------------------------------
@@ -272,8 +293,10 @@ FoundStars(star, cards := "") {
             isSyntheticGP := true
         }
     }
-    if (!isSyntheticGP)
+    if (!isSyntheticGP) {
+        WaitForCardsLoaded(IsObject(cards) && cards.MaxIndex() > 0 ? cards.MaxIndex() : 5, star)
         screenShot := Screenshot(star)
+    }
 
     accountFullPath := ""
     username := ""
@@ -807,8 +830,11 @@ FoundTradeableNew(foundCards, pack := "", cards := "", rarity := "", isTenPackOp
         }
     }
     ; Fallback: real screenshot from emulator window
-    if (!isSyntheticImage)
+    if (!isSyntheticImage) {
+        if (!isTenPackOpening)
+            WaitForCardsLoaded(IsObject(cards) && cards.MaxIndex() > 0 ? cards.MaxIndex() : 5, "s4t")
         screenShot := Screenshot("Tradeable", "Trades", screenShotFileName)
+    }
 
     LogToTradesDatabase(deviceAccount, cardTypes, cardCounts, screenShotFileName)
 

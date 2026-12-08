@@ -162,6 +162,7 @@ DoTutorial() {
 
     Delay(1)
 
+    session.set("failSafe", A_TickCount)
     failSafeTime := 0
     match := ""
     Loop {
@@ -291,6 +292,7 @@ DoTutorial() {
         Delay(1)
         adbClick_wbb(137, 480)
         Delay(1)
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if(FindOrLoseImage("Create_MustClickMissionBackground", 0, failSafeTime)){
             break
         } else if(FindOrLoseImage("Create_DownloadAlertWindow", 0, failSafeTime)){
@@ -406,6 +408,7 @@ DoTutorial() {
         continueTime := 3
 
         if (TryWonderPickDexSwipeRegister()) {
+            session.set("failSafe", A_TickCount)
             failSafeTime := 0
         } else if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime)) {
             adbClick_wbb(239, 497)

@@ -146,6 +146,7 @@ DoWonderPick() {
         else
             adbClick_wbb(59, 429)
         Delay(1)
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
     }
 
     DoWonderPickOnly()

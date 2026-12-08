@@ -170,7 +170,7 @@ ParsePackResultOutput(output) {
     raw_msg := ""
 
     idx := 1
-    while (idx + 2 <= lines.Length()) {
+    while (idx + 3 <= lines.Length()) {
         pullCards := []
         for _, val in StrSplit(lines[idx], ",") {
             card := Trim(val)
@@ -332,6 +332,7 @@ RecoverPack() {
 CardDetection_QueueGodPack(validity, cards := "", finalizeAccount := false) {
     global session
 
+    WaitForCardsLoaded(IsObject(cards) && cards.Length() > 0 ? cards.Length() : 5, "godpack")
     session.set("keepAccount", true)
     session.set("foundGP", true)
     session.set("pendingGodPack", true)
@@ -521,7 +522,8 @@ CheckPack(stopEarly := false) {
         return
     }
 
-    UpdatePackCountAfterOpening()
+    if (!stopEarly)
+        UpdatePackCountAfterOpening()
     AddShinedustToDatabase(shinedust)
 
     if (stopEarly) {
@@ -548,16 +550,7 @@ CheckPack(stopEarly := false) {
     currentPackIs6Card := cards.MaxIndex() = 6
 
     totalCardsInPack := cards.MaxIndex()
-
-    if (!multiPullResult) {
-        ; Wait for cards to render before checking.
-        Loop {
-            if (CheckCardLoading(totalCardsInPack))
-                break
-            Delay(1)
-        }
-        Delay(1)
-    }
+    session.set("cardsLoadedForCurrentPack", multiPullResult ? true : false)
 
     found1Dmnd       := CountOccurrences(cards, rarity, 1)
     found2Dmnd       := CountOccurrences(cards, rarity, 2)
@@ -765,12 +758,8 @@ CheckPackFallback(detectedCardCount := 0) {
     }
 
     ; Wait for cards to render before checking.
-    Loop {
-        if (CheckCardLoading(totalCardsInPack))
-            break
-        Delay(1)
-    }
-    Delay(1)
+    session.set("cardsLoadedForCurrentPack", false)
+    WaitForCardsLoaded(totalCardsInPack, "fallback")
 
     currentPackInfo := AnalysisBorder(totalCardsInPack)
     session.set("currentPackInfo", currentPackInfo)

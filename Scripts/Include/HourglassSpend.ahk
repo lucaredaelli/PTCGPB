@@ -139,13 +139,11 @@ SpendAllHourglassInject13P() {
     tenPack := HourglassTenPackOpeningEnabled()
 
     if (!tenPack) {
-        GoToMain()
         session.set("cantOpenMorePacks", 0)
         SpendAllHourglassInject13P_SinglesOnly()
         return
     }
 
-    GoToMain()
     session.set("cantOpenMorePacks", 0)
     firstSingleNeeded := true
 
@@ -191,6 +189,7 @@ SpendAllHourglass() {
 
     InitHourglassSpendSession()
     GoToMain()
+    session.set("cantOpenMorePacks", 0)
 
     SelectPack("HGPack")
     if (session.get("cantOpenMorePacks"))

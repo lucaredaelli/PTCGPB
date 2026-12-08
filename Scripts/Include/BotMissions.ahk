@@ -34,8 +34,9 @@ HomeAndMission(homeonly := 0, completeSecondMisson=false) {
                         adbClick_wbb(150, 286)
                     }
                     Delay(1)
+                    failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
 
-                    if(FindOrLoseImage("Mission_ThemeCollectionButtonIcon", 1, , 10)){
+                    if(FindOrLoseImage("Mission_ThemeCollectionButtonIcon", 1, failSafeTime, 10)){
                         break
                     }
                 }
@@ -144,21 +145,6 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
     doSpecial := specialEligible && advance["needClaimUi"]
     eliteDeckClaim := advance["eliteDeckClaim"]
 
-    SetGameSpeed(3)
-
-    ; --- Navigate to Missions page (single navigation for both Daily + Special) ---
-    if (!NavigateToMissions())
-        return {daily: false, special: false, eliteDeckRestart: false}
-
-    ; --- Elite Deck setup ---
-    if (doSpecial && eliteDeckClaim) {
-        adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-        RunWait, % adbCommand . " shell rm -f /data/ptcgp/result.rc", , Hide
-        RunWait, % adbCommand . " shell rm -f /data/ptcgp/result.log", , Hide
-        if (isTerminatePTCGPHelperApp())
-            InitPackOpening(true)
-    }
-
     ; --- Check if all Special events are expired ---
     isAllEventExpired := true
     if (doSpecial) {
@@ -170,131 +156,149 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
         }
     }
 
-    ; --- Single-pass scan loop ---
-    eventResult := initEventResult()
     dailyClaimed := false
     specialDone := !doSpecial || isAllEventExpired
     eliteDeckRestart := false
 
-    session.set("failSafe", A_TickCount)
-    failSafeTime := 0
-    movedRightCount := 0
-    maxMissionPages := 15
-    Loop {
-        if ((!claimDaily || dailyClaimed) && specialDone)
-            break
+    if (claimDaily || !specialDone) {
+        SetGameSpeed(3)
 
-        Delay(2)
+        ; --- Navigate to Missions page (single navigation for both Daily + Special) ---
+        if (!NavigateToMissions())
+            return {daily: false, special: false, eliteDeckRestart: false}
 
-        ; special case: welcome back screen
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
-            CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
-            adbClick_wbb(137, 389)
-            Delay(1)
+        ; --- Elite Deck setup ---
+        if (doSpecial && eliteDeckClaim) {
+            adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+            RunWait, % adbCommand . " shell rm -f /data/ptcgp/result.rc", , Hide
+            RunWait, % adbCommand . " shell rm -f /data/ptcgp/result.log", , Hide
+            if (isTerminatePTCGPHelperApp())
+                InitPackOpening(true)
         }
 
-        ; Check for Daily Missions on this page
-        if (claimDaily && !dailyClaimed && FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)) {
-            session.set("failSafe", A_TickCount)
-            failSafeTime := 0
-            Loop {
-                Delay(2)
-                adbClick(174, 427)
-                adbClick(174, 427)
+        ; --- Single-pass scan loop ---
+        eventResult := initEventResult()
+
+        session.set("failSafe", A_TickCount)
+        failSafeTime := 0
+        movedRightCount := 0
+        maxMissionPages := 15
+        Loop {
+            if ((!claimDaily || dailyClaimed) && specialDone)
+                break
+
+            Delay(2)
+
+            ; special case: welcome back screen
+            if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
+                LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
+                CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
+                adbClick_wbb(137, 389)
                 Delay(1)
-                if(FindOrLoseImage("Mission_CompleteGotAllClaims", 0, 0)) {
-                    dailyClaimed := true
-                    break
-                }
-                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-                if (failSafeTime > 20)
-                    break
-            }
-            session.set("failSafe", A_TickCount)
-            failSafeTime := 0
-            continue
-        }
-
-        ; Check for Special Missions on this page
-        if (doSpecial && !specialDone) {
-            ; Elite Deck: park and retry if on Elite Deck page
-            if (eliteDeckClaim && !isAllEventGotReward(eventResult)) {
-                eliteDeckVisible := false
-                for specialEventName, specialEventObj in session.get("specialEventList") {
-                    if (specialEventObj.isEliteDeck && !specialEventObj.isExpiredSpecialEvent()) {
-                        if (specialEventObj.isExistNeedleInScreen(session.get("winTitle")) = 2) {
-                            eliteDeckVisible := true
-                            break
-                        }
-                    }
-                }
-                if (eliteDeckVisible) {
-                    session.set("failSafe", A_TickCount)
-                    parkTime := 0
-                    parked := false
-                    Loop {
-                        claimedEventName := ClaimVisibleEventRewards(eventResult)
-                        if (claimedEventName) {
-                            parked := true
-                            if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
-                                accountMetaPath := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
-                                AccountMetadata_BumpSpecialEventClaim(session.get("scriptName"), session.get("accountFileName"), claimedEventName, accountMetaPath)
-                            }
-                            if (HelperHasCardResult()) {
-                                eliteDeckRestart := true
-                                specialDone := true
-                            }
-                            ; already claimed
-                            if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
-                                specialDone := true
-                            }
-                            break
-                        }
-                        Delay(1)
-                        parkTime := (A_TickCount - session.get("failSafe")) // 1000
-                        CreateStatusMessage("Parking on Elite Deck claim page...`n(" . parkTime . "/45 seconds)")
-                        if (parkTime > 45)
-                            break
-                    }
-                    if (parked) {
-                        session.set("failSafe", A_TickCount)
-                        failSafeTime := 0
-                        if (eliteDeckRestart)
-                            break
-                        if (isAllEventGotReward(eventResult))
-                            specialDone := true
-                        continue
-                    }
-                }
             }
 
-            claimedEventName := ClaimVisibleEventRewards(eventResult)
-            if (claimedEventName) {
+            ; Check for Daily Missions on this page
+            if (claimDaily && !dailyClaimed && FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)) {
                 session.set("failSafe", A_TickCount)
                 failSafeTime := 0
-                if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
-                    accountMetaPath := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
-                    AccountMetadata_BumpSpecialEventClaim(session.get("scriptName"), session.get("accountFileName"), claimedEventName, accountMetaPath)
+                Loop {
+                    Delay(2)
+                    adbClick(174, 427)
+                    adbClick(174, 427)
+                    Delay(1)
+                    if(FindOrLoseImage("Mission_CompleteGotAllClaims", 0, 0)) {
+                        dailyClaimed := true
+                        break
+                    }
+                    failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+                    if (failSafeTime > 20)
+                        break
                 }
-                if (isAllEventGotReward(eventResult))
-                    specialDone := true
+                session.set("failSafe", A_TickCount)
+                failSafeTime := 0
                 continue
             }
+
+            ; Check for Special Missions on this page
+            if (doSpecial && !specialDone) {
+                ; Elite Deck: park and retry if on Elite Deck page
+                if (eliteDeckClaim && !isAllEventGotReward(eventResult)) {
+                    eliteDeckVisible := false
+                    for specialEventName, specialEventObj in session.get("specialEventList") {
+                        if (specialEventObj.isEliteDeck && !specialEventObj.isExpiredSpecialEvent()) {
+                            if (specialEventObj.isExistNeedleInScreen(session.get("winTitle")) = 2) {
+                                eliteDeckVisible := true
+                                break
+                            }
+                        }
+                    }
+                    if (eliteDeckVisible) {
+                        session.set("failSafe", A_TickCount)
+                        parkTime := 0
+                        parked := false
+                        Loop {
+                            claimedEventName := ClaimVisibleEventRewards(eventResult)
+                            if (claimedEventName) {
+                                parked := true
+                                if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
+                                    accountMetaPath := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
+                                    AccountMetadata_BumpSpecialEventClaim(session.get("scriptName"), session.get("accountFileName"), claimedEventName, accountMetaPath)
+                                }
+                                if (HelperHasCardResult()) {
+                                    eliteDeckRestart := true
+                                    specialDone := true
+                                }
+                                ; already claimed
+                                if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
+                                    specialDone := true
+                                }
+                                break
+                            }
+                            Delay(1)
+                            parkTime := (A_TickCount - session.get("failSafe")) // 1000
+                            CreateStatusMessage("Parking on Elite Deck claim page...`n(" . parkTime . "/45 seconds)")
+                            if (parkTime > 45)
+                                break
+                        }
+                        if (parked) {
+                            session.set("failSafe", A_TickCount)
+                            failSafeTime := 0
+                            if (eliteDeckRestart)
+                                break
+                            if (isAllEventGotReward(eventResult))
+                                specialDone := true
+                            continue
+                        }
+                    }
+                }
+
+                claimedEventName := ClaimVisibleEventRewards(eventResult)
+                if (claimedEventName) {
+                    session.set("failSafe", A_TickCount)
+                    failSafeTime := 0
+                    if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
+                        accountMetaPath := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
+                        AccountMetadata_BumpSpecialEventClaim(session.get("scriptName"), session.get("accountFileName"), claimedEventName, accountMetaPath)
+                    }
+                    if (isAllEventGotReward(eventResult))
+                        specialDone := true
+                    continue
+                }
+            }
+
+            ; Wrapped around (Premium Lock = full loop completed)
+            if(FindOrLoseImage("Mission_PremiumLockImage", 0, failSafeTime))
+                break
+
+            movedRightCount++
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+            CreateStatusMessage("Scanning mission rewards page " . movedRightCount . "`n(" . failSafeTime . "/60 seconds)")
+            adbClick_wbb(197, 459)
+            Delay(0.2)
+            adbClick_wbb(175, 445)
+            if (failSafeTime > 60 || movedRightCount >= maxMissionPages)
+                break
         }
-
-        ; Wrapped around (Premium Lock = full loop completed)
-        if(FindOrLoseImage("Mission_PremiumLockImage", 0, failSafeTime))
-            break
-
-        movedRightCount++
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Scanning mission rewards page " . movedRightCount . "`n(" . failSafeTime . "/60 seconds)")
-        adbClick_wbb(197, 459)
-        Delay(0.2)
-        adbClick_wbb(175, 445)
-        if (failSafeTime > 60 || movedRightCount >= maxMissionPages)
-            break
     }
 
     ; --- Elite Deck restart: finish claim then re-run for remaining rewards ---
@@ -533,17 +537,17 @@ ClaimVisibleEventRewards(eventResult) {
 ; Failsafe if Missions page lands on 'Deck' mission tutorial.
 HandleMissionDeckFailsafe() {
     Sleep, 500
-    adbInput("111") ; ESC
+    adbInputEvent("111") ; ESC
     Sleep, 500
-    adbInput("111") ; ESC
+    adbInputEvent("111") ; ESC
     Sleep, 500
-    adbInput("111") ; ESC
+    adbInputEvent("111") ; ESC
     Sleep, 500
-    adbInput("111") ; ESC
+    adbInputEvent("111") ; ESC
     Sleep, 500
     adbClick(146,438)
     Sleep, 1500
-    adbInput("111") ; ESC to home screen
+    adbInputEvent("111") ; ESC to home screen
     Sleep, 1000
     return true
 }

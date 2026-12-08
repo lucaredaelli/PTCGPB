@@ -10,25 +10,34 @@ processPrivacyAgreement()
 
     CreateStatusMessage("Accepting Privacy and TOS popup.",,,, false)
     Delay(2)
+    privacyStart := A_TickCount
     Loop, {
         adbClick(139, 329)
         Delay(2)
         if(FindOrLoseImage("Privacy_Cross", 0))
             break
+        if ((A_TickCount - privacyStart) >= 30000)
+            return
     }
     Delay(2)
+    privacyStart := A_TickCount
     Loop, {
         adbClick(138, 479)
         Delay(2)
         if(!FindOrLoseImage("Privacy_Cross", 0))
             break
+        if ((A_TickCount - privacyStart) >= 30000)
+            return
     }
     Delay(2)
+    privacyStart := A_TickCount
     Loop, {
         adbClick(40, 365)
         Delay(2)
         if(FindOrLoseImage("Privacy_Green", 0))
             break
+        if ((A_TickCount - privacyStart) >= 30000)
+            return
     }
     Delay(1)
     adbClick(138, 479)

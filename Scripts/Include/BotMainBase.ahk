@@ -258,7 +258,7 @@ if(firstRun) {
                     } else
                         adbClick(137, 365)
                     Sleep, %okClickSpacing%
-                    Loop {
+                    Loop, 20 {
                         btnPos := FindOrLoseImage("Common_ColorChangeButton", 0, 0, 80, 1)
                         if (!btnPos)
                             break
@@ -311,7 +311,7 @@ DismissExpiredFriendRequestInApprove() {
         adbClick(137, 365)
     Sleep, %okClickSpacing%
 
-    Loop {
+    Loop, 20 {
         btnPos := FindOrLoseImage("Common_ColorChangeButton", 0, 0, 80, 1)
         if (!btnPos)
             break
@@ -1488,6 +1488,7 @@ FavoriteVipFriends() {
     Loop, {
         adbClick_wbb(143, 518)
         Delay(3)
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime))
             break
         else if(FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime))
@@ -1687,6 +1688,7 @@ RemoveNonVipFriends() {
                         if (!FindOrLoseImage("Common_Error", 0))
                             break
                     }
+                    interceptProc := false
                     session.set("failSafe", A_TickCount)
                     Loop {
                         adbClick_wbb(143, 518)
@@ -1961,7 +1963,8 @@ GetFriendAccountsFromFile(filePath, ByRef includesIdsAndNames) {
 
     FileRead, fileContent, %filePath%
     if (ErrorLevel) {
-        MsgBox, Failed to read file!
+        LogWarn("GetFriendAccountsFromFile: failed to read " . filePath)
+        CreateStatusMessage("Failed to read friend list file.",,,, false)
         return friendList  ; Return empty array if file can't be read
     }
 

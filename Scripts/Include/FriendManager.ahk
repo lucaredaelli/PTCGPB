@@ -416,6 +416,7 @@ AddFriends(renew := false, getFC := false) {
             break
         adbClick_wbb(143, 518)
         Delay(3)
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if(IsSocialTabActiveOnHub(failSafeTime))
             break
         else if(FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime))
@@ -476,8 +477,10 @@ AddFriends(renew := false, getFC := false) {
         session.set("isReloadAfterAddFriends", true)
     }
     else {
+        session.set("failSafe", A_TickCount)
+        failSafeTime := 0
         Loop {
-            if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0))
+            if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, failSafeTime))
                 break
             else{
                 adbClick_wbb(40, 516)
@@ -485,6 +488,7 @@ AddFriends(renew := false, getFC := false) {
                 adbClick_wbb(175, 445)
                 DelayH(500)
             }
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         }
         ;FindImageAndClick("Friend_BottomDarkHomeIcon", 40, 516, , 500)
 
@@ -710,15 +714,17 @@ RemoveFriends() {
 
             interceptProc := true
             isContinue := false
+            confirmStart := A_TickCount
             Loop, {
                 if (DismissFriendFlowBlockingPopup("Confirming friend removal"))
                     continue
 
                 adbClick(200, 372)
                 Delay(0.5)
-                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0))
+                confirmElapsed := (A_TickCount - confirmStart) // 1000
+                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, confirmElapsed))
                     break
-                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0))
+                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, confirmElapsed))
                     break
                 else if(interceptErrorCheck("REMOVE")){
                     isContinue := true
@@ -741,6 +747,7 @@ RemoveFriends() {
             backDone := false
             Loop {
                 Sleep, 150
+                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
                 if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
                     Sleep, 1000
                     adbClick(38, 460)
@@ -772,11 +779,6 @@ RemoveFriends() {
     session.set("friended", false)
     LogDebug("RemoveFriends cleanup state cleared | account=" . cleanupAccount . " | processed=" . friendsProcessed)
     CreateStatusMessage("Friends removed successfully!",,,, false)
-
-    if(session.get("stopToggle")) {
-        CreateStatusMessage("Stopping...",,,, false)
-        ExitApp
-    }
 }
 
 interceptErrorCheck(actionType){
@@ -820,6 +822,7 @@ interceptErrorCheck(actionType){
     CreateStatusMessage("An error occurred while processing friends. Restarting.`n(" . failSafeTime . "/45 seconds)")
     Delay(1)
     ReEnterSocial(actionType)
+    interceptProc := priorIntercept
     return true
 }
 
@@ -1226,6 +1229,8 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
                 break
         }
         else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
+            if (!isKeepSearch)
+                break
             ; If friends list screen: Click Search button
             adbClick_wbb(240, 120)
             Delay(1)
@@ -1523,8 +1528,10 @@ AccountFriendInfo_ReturnToMain() {
         CreateStatusMessage("Retrieving account info`nReturning to Social (" . failSafeTime . "/45 seconds)")
     }
 
+    session.set("failSafe", A_TickCount)
+    failSafeTime := 0
     Loop {
-        if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0))
+        if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, failSafeTime))
             break
         else {
             CreateStatusMessage("Retrieving account info`nOpening Home from Social...",,,, false)
@@ -1533,6 +1540,7 @@ AccountFriendInfo_ReturnToMain() {
             adbClick_wbb(175, 445)
             DelayH(500)
         }
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
     }
     session.set("accountFriendInfoReturnedHome", true)
 }

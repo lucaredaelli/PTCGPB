@@ -83,6 +83,8 @@ FindPackStats() {
 
     FindImageAndClick("Profile_UserNameArrowInSettingMenu", 140, 496, , 200) ; go back to hamburger menu
 
+    session.set("failSafe", A_TickCount)
+    failSafeTime := 0
     Loop {
         adbClick(34,65)
         Delay(1)
