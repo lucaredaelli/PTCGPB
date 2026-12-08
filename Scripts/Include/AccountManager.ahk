@@ -168,7 +168,7 @@ loadAccount(favoritePackName := "") {
         session.set("packFavoriteSet", 1)
     }
 
-    RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " push " . loadFile . " /sdcard/deviceAccount.xml",, Hide
+    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " push """ . loadFile . """ /sdcard/deviceAccount.xml",, Hide
     CreateStatusMessage("Injecting: " . session.get("accountFileName"),,,, false)
     DeviceAccountCache_Invalidate()
     adbWriteRaw("cp /sdcard/deviceAccount.xml /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml")
@@ -427,7 +427,7 @@ saveAccount(file := "Valid", ByRef filePath := "", packDetails := "", addWFlag :
         waitadb()
         Sleep, 500
 
-        RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . filePath,, Hide
+        RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . filePath . """",, Hide
 
         Sleep, 500
 
@@ -440,10 +440,15 @@ saveAccount(file := "Valid", ByRef filePath := "", packDetails := "", addWFlag :
         if(OutputVar > 0)
             break
 
-        if(count > 10 && file != "All") {
-            CreateStatusMessage("Account not saved. Pausing...",,,, false)
-            LogToDiscord("Attempted to save account in " . session.get("scriptName") . " but was unsuccessful. Pausing. You will need to manually extract.", Screenshot(), true)
-            Pause, On
+        if(count > 10) {
+            if (file != "All") {
+                CreateStatusMessage("Account not saved. Pausing...",,,, false)
+                LogToDiscord("Attempted to save account in " . session.get("scriptName") . " but was unsuccessful. Pausing. You will need to manually extract.", Screenshot(), true)
+                Pause, On
+            } else {
+                LogWarn("saveAccount: failed to save after 10 attempts | filePath=" . filePath)
+                return ""
+            }
         }
         count++
     }
@@ -978,7 +983,7 @@ UpdateSavedXml(xmlPath) {
         waitadb()
         Sleep, 500
 
-        RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . xmlPath,, Hide
+        RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . xmlPath . """",, Hide
 
         Sleep, 500
 

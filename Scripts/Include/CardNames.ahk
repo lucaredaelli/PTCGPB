@@ -62,33 +62,36 @@ CardName_DownloadJson(localPath, url, force := false) {
         FileRemoveDir, %lockDir%, 1
         return true
     }
-    if (force)
-        FileDelete, %localPath%
 
-    text := ""
-    whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
-    RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-    if (proxyEnabled)
-        whr.SetProxy(2, proxyServer)
-    whr.Open("GET", url, true)
-    whr.Send()
-    whr.WaitForResponse()
-    if (whr.Status != 200) {
+    ok := false
+    try {
+        text := ""
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+        if (proxyEnabled && proxyServer != "")
+            whr.SetProxy(2, proxyServer)
+        whr.SetTimeouts(10000, 10000, 20000, 30000)
+        whr.Open("GET", url, true)
+        whr.Send()
+        if (whr.WaitForResponse(30) && whr.Status = 200) {
+            text := whr.ResponseText
+            if (text != "" && SubStr(LTrim(text, " `t`r`n"), 1, 1) = "{") {
+                tmpPath := localPath . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
+                if FileExist(tmpPath)
+                    FileDelete, %tmpPath%
+                FileAppend, %text%, %tmpPath%, UTF-8
+                if (!ErrorLevel) {
+                    FileMove, %tmpPath%, %localPath%, 1
+                    ok := !ErrorLevel
+                }
+                if (!ok && FileExist(tmpPath))
+                    FileDelete, %tmpPath%
+            }
+        }
+    } finally {
         FileRemoveDir, %lockDir%, 1
-        return false
     }
-    text := whr.ResponseText
-
-    if (text = "" || SubStr(LTrim(text, " `t`r`n"), 1, 1) != "{") {
-        FileRemoveDir, %lockDir%, 1
-        return false
-    }
-
-    FileDelete, %localPath%
-    FileAppend, %text%, %localPath%, UTF-8
-    ok := FileExist(localPath)
-    FileRemoveDir, %lockDir%, 1
     return ok
 }
 

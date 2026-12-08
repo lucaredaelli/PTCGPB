@@ -181,10 +181,9 @@
         }
         else{
             this.loadIniSectionFromSettingsFile(configType)
+            ; for Legacy
+            this.loadIniSectionFromSettingsFile("UserSettings")
         }
-
-        ; for Legacy
-        this.loadIniSectionFromSettingsFile("UserSettings")
     }
 
     ; Set the known pack IDs and drop pack settings that are not among them.
@@ -216,7 +215,6 @@
     saveConfigToSettings(configType := "ALL"){
         if(configType = "ALL"){
             this.removeUnknownPackSettings()
-            FileDelete, % this.settingsFile
 
             For configKey, configValue in this.botConfigs["UserSettings"].Clone() {
                 For sectionName, configObj in this.botConfigs {
@@ -230,8 +228,18 @@
                 }
             }
 
+            tmpFile := this.settingsFile . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
+            if FileExist(tmpFile)
+                FileDelete, %tmpFile%
+
             For idx, configObj in this.botConfigs {
-                this.writeConfigFile(idx)
+                this.writeConfigFile(idx, tmpFile)
+            }
+
+            if FileExist(tmpFile) {
+                FileMove, %tmpFile%, % this.settingsFile, 1
+                if (ErrorLevel && FileExist(tmpFile))
+                    FileDelete, %tmpFile%
             }
 
             return
@@ -240,9 +248,9 @@
             this.writeConfigFile(configType)
     }
 
-    writeConfigFile(sectionName := "UserSettings"){
+    writeConfigFile(sectionName := "UserSettings", targetFile := ""){
         writeCount := 0
-        settingsFile := this.settingsFile
+        settingsFile := (targetFile != "") ? targetFile : this.settingsFile
         For idx, value in this.botConfigs[sectionName] {
             IniWrite, %value%, %settingsFile%, %sectionName%, %idx%
             writeCount += 1

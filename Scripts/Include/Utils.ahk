@@ -68,19 +68,31 @@ DownloadFile(url, filename) {
     errored := false
     try {
         whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-        if (proxyEnabled)
+        if (proxyEnabled && proxyServer != "")
             whr.SetProxy(2, proxyServer)
+        whr.SetTimeouts(5000, 5000, 10000, 15000)
         whr.Open("GET", url, true)
         whr.Send()
-        whr.WaitForResponse()
-        ids := whr.ResponseText
+        if (!whr.WaitForResponse(15) || whr.Status < 200 || whr.Status >= 300)
+            errored := true
+        else
+            ids := whr.ResponseText
     } catch {
         errored := true
     }
     if(!errored) {
-        FileDelete, %localPath%
-        FileAppend, %ids%, %localPath%
-        return true
+        tmpPath := localPath . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
+        if FileExist(tmpPath)
+            FileDelete, %tmpPath%
+        FileAppend, %ids%, %tmpPath%
+        if (!ErrorLevel) {
+            FileMove, %tmpPath%, %localPath%, 1
+            if (!ErrorLevel)
+                return true
+        }
+        if FileExist(tmpPath)
+            FileDelete, %tmpPath%
+        return false
     }
     return !errored
 }
@@ -618,8 +630,10 @@ getMumuInstanceNum(scriptName, mumuFolder) {
 Run_(target, args:="", workdir:="") {
     try
         ShellRun(target, args, workdir)
-    catch e
-        Run % args="" ? target : target " " args, % workdir
+    catch e {
+        quotedTarget := (SubStr(target, 1, 1) = """") ? target : """" . target . """"
+        Run % args="" ? quotedTarget : quotedTarget " " args, % workdir
+    }
 }
 
 ;-------------------------------------------------------------------------------
@@ -1055,10 +1069,12 @@ AppendGPlog(message) {
     if !FileExist(logDir)
         FileCreateDir, %logDir%
     FormatTime, readableTime, %A_Now%, yyyy-MM-dd HH:mm:ss
-    Loop, {
-        FileAppend, % "[" readableTime "] " message "`n", %logPath%
-        if !ErrorLevel
-            break
+    Loop, 100 {
+        try {
+            FileAppend, % "[" readableTime "] " message "`n", %logPath%
+            if !ErrorLevel
+                break
+        }
         Sleep, 10
     }
 }
@@ -1123,8 +1139,14 @@ AppendFriendCodeToManualVipIds(friendCodeRaw) {
         }
         if (found) {
             if (updated) {
-                FileDelete, %manualPath%
-                FileAppend, %newContent%, %manualPath%
+                tmpManual := manualPath . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
+                if FileExist(tmpManual)
+                    FileDelete, %tmpManual%
+                FileAppend, %newContent%, %tmpManual%
+                if (!ErrorLevel)
+                    FileMove, %tmpManual%, %manualPath%, 1
+                if (ErrorLevel && FileExist(tmpManual))
+                    FileDelete, %tmpManual%
                 AppendGPlog("Solo reroll: updated manual_vip_ids.txt: " . lineToWrite)
             }
             else
@@ -1600,28 +1622,24 @@ ExtractJSONValue(json, key1, key2:="", ext:="") {
 }
 
 KillAllScripts() {
-    Process, Exist, Monitor.ahk
-    if (ErrorLevel)
-        Process, Close, %ErrorLevel%
-
-    Loop, 50 {
-        scriptName := A_Index . ".ahk"
-        Process, Exist, %scriptName%
-        if (ErrorLevel)
-            Process, Close, %ErrorLevel%
-
-        if (A_Index = 1) {
-            Process, Exist, Main.ahk
+    prevDetectHidden := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+    WinGet, idList, List, ahk_class AutoHotkey
+    myPid := DllCall("GetCurrentProcessId")
+    Loop, %idList% {
+        hwnd := idList%A_Index%
+        WinGet, pid, PID, ahk_id %hwnd%
+        if (!pid || pid = myPid)
+            continue
+        WinGetTitle, title, ahk_id %hwnd%
+        if (RegExMatch(title, "i)\\(Monitor|\d+|Main\d*)\.ahk(\s|$)")) {
+            WinClose, ahk_id %hwnd%
+            Process, WaitClose, %pid%, 2
             if (ErrorLevel)
-                Process, Close, %ErrorLevel%
-
-        } else {
-            mainScript := "Main" . A_Index . ".ahk"
-            Process, Exist, %mainScript%
-            if (ErrorLevel)
-                Process, Close, %ErrorLevel%
+                Process, Close, %pid%
         }
     }
+    DetectHiddenWindows, %prevDetectHidden%
 
     Gui, PackStatusGUI:Destroy
 

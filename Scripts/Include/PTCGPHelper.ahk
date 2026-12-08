@@ -105,12 +105,10 @@ SetPackFavorite(packName) {
         return false
     }
 
-    output := Trim(adbWriteRaw("/data/ptcgp/ptcgpb --pack " . expansionId . " 2>/dev/null", true, 15000), "`r`n`t ")
+    output := Trim(adbWriteRaw("/data/ptcgp/ptcgpb --pack " . expansionId . " 2>/dev/null; echo exit=$?", true, 15000), "`r`n`t ")
     LogInfo("SetPackFavorite: pack=" . packName . " expansion=" . expansionId . " result=" . output, "ADB.txt")
 
-    if (InStr(output, "True") || output = "")
-        return true
-    return (InStr(output, "True"))
+    return (InStr(output, "True") > 0 || InStr(output, "exit=0") > 0)
 }
 
 ; Run ptcgpb via a one-off adb shell so the persistent shell is not desynced by nohup.
@@ -300,31 +298,36 @@ GetPtcgpbPresents(maxAttempts := 10) {
 }
 
 DownloadPTCGPBHelperToFile(url, localPath) {
-    RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
-    RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+    try {
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
 
-    whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    if (proxyEnabled)
-        whr.SetProxy(2, proxyServer)
-    whr.SetTimeouts(10000, 10000, 30000, 120000)
-    whr.Open("GET", url, false)
-    whr.Send()
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        if (proxyEnabled && proxyServer != "")
+            whr.SetProxy(2, proxyServer)
+        whr.SetTimeouts(10000, 10000, 30000, 120000)
+        whr.Open("GET", url, false)
+        whr.Send()
 
-    if (whr.Status != 200) {
-        LogWarn("ptcgpb helper host download returned HTTP status " . whr.Status)
+        if (whr.Status != 200) {
+            LogWarn("ptcgpb helper host download returned HTTP status " . whr.Status)
+            return false
+        }
+
+        if (FileExist(localPath))
+            FileDelete, %localPath%
+
+        stream := ComObjCreate("ADODB.Stream")
+        stream.Type := 1
+        stream.Open()
+        stream.Write(whr.ResponseBody)
+        stream.SaveToFile(localPath, 2)
+        stream.Close()
+        return FileExist(localPath)
+    } catch e {
+        LogWarn("ptcgpb helper host download failed: " . e.Message)
         return false
     }
-
-    if (FileExist(localPath))
-        FileDelete, %localPath%
-
-    stream := ComObjCreate("ADODB.Stream")
-    stream.Type := 1
-    stream.Open()
-    stream.Write(whr.ResponseBody)
-    stream.SaveToFile(localPath, 2)
-    stream.Close()
-    return FileExist(localPath)
 }
 
 RemoveOldFiles() {

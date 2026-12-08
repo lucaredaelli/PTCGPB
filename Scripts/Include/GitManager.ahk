@@ -1,8 +1,11 @@
 ﻿IsGitRepo(path) {
-    tmpFile := A_Temp . "\ptcgpb_git_check.txt"
-    RunWait, %ComSpec% /c git -C "%path%" rev-parse --git-dir > "%tmpFile%" 2>&1,, Hide
+    tmpFile := A_Temp . "\ptcgpb_git_check_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    RunWait, %ComSpec% /c git -C "%path%" rev-parse --git-dir > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+    exitCode := ErrorLevel
     FileRead, output, %tmpFile%
-    return (Trim(output) != "" && !RegExMatch(output, "not a git repository"))
+    if FileExist(tmpFile)
+        FileDelete, %tmpFile%
+    return (exitCode = 0 && Trim(output) != "" && !RegExMatch(output, "not a git repository"))
 }
 
 ; Build the shared backup path list from botConfig category checkboxes.
@@ -306,8 +309,8 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
 ;   {path: "SpecialEvents/Events", dir: true}        ; all files in directory
 ; =======================================================================
 CommitAndPushGit(gitRoot, logFile, pathsList) {
+    tmpFile := A_Temp . "\ptcgpb_git_diff_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
     try {
-        tmpFile := A_Temp . "\ptcgpb_git_diff.txt"
         gitHistoryFile := gitRoot . "\git_history.csv"
 
         ; Build git add command - skip missing single files / directories
@@ -348,13 +351,23 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
 
         ; -f: include paths that are normally gitignored (user data backups)
         RunWait, %ComSpec% /c git -C "%gitRoot%" add -f%addPaths% > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+        addExit := ErrorLevel
         FileRead, addOutput, %tmpFile%
         LogDebug("git add output: " . addOutput, logFile)
+        if (addExit) {
+            LogError("Git add failed (exit " . addExit . "): " . Trim(addOutput, "`r`n`t "), logFile)
+            return False
+        }
 
         ; Get staged changes
         RunWait, %ComSpec% /c git -C "%gitRoot%" diff --cached --name-status > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+        diffExit := ErrorLevel
         FileRead, diffOutput, %tmpFile%
         LogDebug("git diff --cached --name-status output: " . diffOutput, logFile)
+        if (diffExit) {
+            LogError("Git diff failed (exit " . diffExit . "): " . Trim(diffOutput, "`r`n`t "), logFile)
+            return False
+        }
 
         if (diffOutput = "") {
             LogInfo("No changes to commit.", logFile)
@@ -431,10 +444,16 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
         try {
             ; Push
             RunWait, %ComSpec% /c git -C "%gitRoot%" push > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+            pushExit := ErrorLevel
             FileRead, pushOutput, %tmpFile%
             LogDebug("git push output: " . pushOutput, logFile)
+            if (pushExit) {
+                LogError("Git push failed (exit " . pushExit . "): " . Trim(pushOutput, "`r`n`t "), logFile)
+                return False
+            }
         } catch pushError {
             LogError("Git push error: " . pushError.Message, logFile)
+            return False
         }
 
         ; Append to git_history.csv
@@ -448,6 +467,9 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
     } catch e {
         LogError("Git auto-commit error: " . e.Message, logFile)
         return False
+    } finally {
+        if FileExist(tmpFile)
+            FileDelete, %tmpFile%
     }
     return True
 }

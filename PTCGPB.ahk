@@ -1612,7 +1612,7 @@ ShowS4TSettings:
     ; Wonderpick section
     Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWP") ? "Checked" : "") " vui_s4tWP_Popup x15 y" . yPos . " cWhite", % dict["Txt_s4tWP"]
     yPos += 20
-    Gui, S4TSettingsSelect:Add, Text, x15 y%yPos% %sectionColor%, % dict["Txt_s4tWPMinCards"]
+    Gui, S4TSettingsSelect:Add, Text, vui_s4tWPMinCardsText_Popup x15 y%yPos% %sectionColor%, % dict["Txt_s4tWPMinCards"]
     Gui, S4TSettingsSelect:Add, Edit, cWhite w40 x135 y%yPos% h20 vui_s4tWPMinCards_Popup -E0x200 Background2A2A2A Center, % botConfig.get("s4tWPMinCards")
     yPos += 30
     if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+") {
@@ -2782,8 +2782,6 @@ ArrangeWindows:
                 currentRow := Floor((instanceIndex - 1) / botConfig.get("Columns"))
                 y := MonitorTop + (currentRow * rowHeight) + (currentRow * botConfig.get("rowGap"))
                 x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
-                if(x < 0)
-                    x := 0
 
                 MoveMuMuWindow(windowTitle, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %windowTitle%
@@ -3251,10 +3249,11 @@ StartBot() {
     if (inStr(botConfig.get("FriendID"), "http")) {
         MsgBox,To provide a URL for friend IDs, please use the ids.txt API field and leave the Friend ID field empty.
 
-        if (botConfig.get("mainIdsURL") = "") {
-            botConfig.set("FriendID", "")
-            botConfig.set("mainIdsURL", botConfig.get("FriendID"))
-        }
+        friendUrl := botConfig.get("FriendID")
+        botConfig.set("FriendID", "", "General")
+        if (botConfig.get("mainIdsURL") = "")
+            botConfig.set("mainIdsURL", friendUrl, "GroupReroll")
+        botConfig.saveConfigToSettings("ALL")
 
         Reload
     }
@@ -3393,7 +3392,7 @@ StartBot() {
         mminutes := Floor(totalSeconds / 60)
 
         packStatus := "Time: " . mminutes . "m | Packs: " . total
-        packStatus .= " | Avg: " . Round(total / mminutes, 2) . " packs/min"
+        packStatus .= " | Avg: " . (mminutes > 0 ? Round(total / mminutes, 2) : 0) . " packs/min"
 
         if(botConfig.get("heartBeat")) {
             heartbeatIterations := botConfig.get("heartBeatDelay") * 2
@@ -3477,7 +3476,7 @@ StartBot() {
 
                         inPackStatus := instanceNo . ".ahk: "
                         inPackStatus .= "Packs: " . inTotalOpenPacks
-                        inPackStatus .= " | Avg: " . Round(inTotalOpenPacks / mminutes, 2) . " packs/min"
+                        inPackStatus .= " | Avg: " . (mminutes > 0 ? Round(inTotalOpenPacks / mminutes, 2) : 0) . " packs/min"
                         inPackStatus .= " | Last updated: " . timeAgo
 
                         instanceStatusMessage .= "\n" . inPackStatus
@@ -3504,6 +3503,9 @@ StartBot() {
 SendAllInstancesOfflineStatus() {
     global localVersion, repoUser, typeMsg, selectMsg, rerollTime
 
+    if (!botConfig.get("heartBeat"))
+        return
+
     offlineInstances := ""
     if (botConfig.get("runMain")) {
         offlineInstances := "Main"
@@ -3529,7 +3531,7 @@ SendAllInstancesOfflineStatus() {
     totalSeconds := Round((A_TickCount - rerollTime) / 1000)
     mminutes := Floor(totalSeconds / 60)
     packStatus := "Time: " . mminutes . "m | Packs: " . total
-    packStatus .= " | Avg: " . Round(total / mminutes, 2) . " packs/min"
+    packStatus .= " | Avg: " . (mminutes > 0 ? Round(total / mminutes, 2) : 0) . " packs/min"
 
     discMessage .= "\n" . packStatus . "\n" . VersionStatusText()
     discMessage .= typeMsg
@@ -3562,9 +3564,9 @@ ReceiveData(wParam, lParam) {
     if (!botMetadata.HasKey(subID)) {
         botMetadata[subID] := {}
         botMetadata[subID].TotalValue := 0
+        botMetadata[subID].StartTime := A_TickCount
     }
 
-    botMetadata[subID].StartTime := rerollStartTime
     botMetadata[subID].TotalValue += receivedValue
     botMetadata[subID].LastReceivedTime := A_TickCount
 
@@ -3907,6 +3909,7 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
     if (!installSucceeded) {
         if (isManagedBundle)
             RollbackManagedUpdate(newManagedFiles, oldManagedFiles, scriptFolder, backupFolder)
+        FileRemoveDir, %tempRoot%, 1
         MsgBox, 0x40010, Version Manager, % "Some update files could not be installed.`n`nBackup: " . backupFolder
         return false
     }

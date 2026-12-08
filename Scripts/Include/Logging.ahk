@@ -55,7 +55,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
         ; Check if GUI with this name already exists.
         GuiName := GuiName . session.get("scriptName")
 
-        if !hwnds.HasKey(GuiName) {
+        if (!hwnds.HasKey(GuiName) || !DllCall("IsWindow", "Ptr", hwnds[GuiName])) {
             WinGetPos, xpos, ypos, Width, Height, % session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
             X := X + xpos + 5 -1
             Y := Y + ypos + 5 - 11
@@ -148,14 +148,16 @@ SetReposition(){
 
 ;Modified from https://stackoverflow.com/a/49354127
 SetTextAndResize(controlHwnd, newText) {
-    dc := DllCall("GetDC", "Ptr", controlHwnd)
+    dc := DllCall("GetDC", "Ptr", controlHwnd, "Ptr")
+    if (!dc)
+        return
 
     ; 0x31 = WM_GETFONT
     SendMessage 0x31,,,, ahk_id %controlHwnd%
     hFont := ErrorLevel
     oldFont := 0
     if (hFont != "FAIL")
-        oldFont := DllCall("SelectObject", "Ptr", dc, "Ptr", hFont)
+        oldFont := DllCall("SelectObject", "Ptr", dc, "Ptr", hFont, "Ptr")
 
     VarSetCapacity(rect, 16, 0)
     ; 0x440 = DT_CALCRECT | DT_EXPANDTABS
@@ -689,8 +691,11 @@ LogToDiscord(message, screenshotFile := "", ping := false, xmlFile := "", screen
                     cmdFn := Func("CmdRet")
                     curlResult := cmdFn.Call(curlCommand)
                 } else {
-                    RunWait, %curlCommand%,, Hide
-                    curlResult := "HTTP_STATUS:" . ErrorLevel
+                    curlOutFile := A_Temp . "\ptcgpb_discord_curl_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+                    RunWait, %ComSpec% /c "%curlCommand% > "%curlOutFile%" 2>&1",, Hide UseErrorLevel
+                    FileRead, curlResult, %curlOutFile%
+                    if FileExist(curlOutFile)
+                        FileDelete, %curlOutFile%
                 }
 
                 httpStatus := GetDiscordCurlHttpStatus(curlResult)
@@ -765,8 +770,11 @@ TestDiscordWebhook(webhookURL, label := "") {
         cmdFn := Func("CmdRet")
         curlResult := cmdFn.Call(curlCommand)
     } else {
-        RunWait, %curlCommand%,, Hide
-        curlResult := "HTTP_STATUS:" . ErrorLevel
+        curlOutFile := A_Temp . "\ptcgpb_discord_test_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+        RunWait, %ComSpec% /c "%curlCommand% > "%curlOutFile%" 2>&1",, Hide UseErrorLevel
+        FileRead, curlResult, %curlOutFile%
+        if FileExist(curlOutFile)
+            FileDelete, %curlOutFile%
     }
     FileDelete, %payloadFile%
 

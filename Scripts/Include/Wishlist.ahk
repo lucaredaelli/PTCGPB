@@ -59,7 +59,7 @@ Wishlist_EnsureFresh() {
     FileGetTime, mtime, %path%, M
     cachedMap := session.get("wishlistMap")
     cachedSize := Wishlist_MapSize(cachedMap)
-    if (session.get("wishlistMtime") = mtime && IsObject(cachedMap) && cachedSize > 0)
+    if (session.get("wishlistMtime") = mtime && IsObject(cachedMap))
         return
 
     readResult := Wishlist_ReadJsonText(path)
@@ -68,7 +68,7 @@ Wishlist_EnsureFresh() {
     parsedMap := Wishlist_Parse(jsonText)
     mapSize := Wishlist_MapSize(parsedMap)
 
-    if (mapSize = 0 && fileSize > 0) {
+    if (mapSize = 0 && fileSize > 0 && !RegExMatch(jsonText, """cards""\s*:\s*\[\s*\]")) {
         if (cachedSize > 0)
             return
         if (session.get("wishlistMtime") != mtime)

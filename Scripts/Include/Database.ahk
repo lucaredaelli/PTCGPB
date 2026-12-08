@@ -294,6 +294,10 @@ AddShinedustToDatabase(shinedustValue) {
 
     instance := session.get("scriptName")
     fileName := session.get("accountFileName")
+    hMutex := AccountMetadata_AcquireLock()
+    if (!hMutex)
+        return false
+
     account := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
     account["deviceAccount"] := deviceAccount
     if (instance != "")
@@ -310,9 +314,12 @@ AddShinedustToDatabase(shinedustValue) {
         currentValue := 0
 
     shinedust["value"] := currentValue + shinedustDelta
+    shinedust["lastUpdatedAt"] := AccountMetadata_Now()
     account["shinedust"] := shinedust
 
-    return AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+    saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+    AccountMetadata_ReleaseLock(hMutex)
+    return saved
 }
 
 ;-------------------------------------------------------------------------------
@@ -335,8 +342,14 @@ SendMetadataToPTCGPB(valueToSend) {
     NumPut(SizeInBytes, CopyDataStruct, A_PtrSize)
     NumPut(&payload, CopyDataStruct, 2*A_PtrSize)
 
-    SendMessage, 0x4A, 0, &CopyDataStruct,, PTCGPB.ahk
+    prevDetectHidden := A_DetectHiddenWindows
+    prevTitleMatch := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    SendMessage, 0x4A, 0, &CopyDataStruct,, PTCGPB.ahk ahk_class AutoHotkey,,,, 1000
     response := ErrorLevel
+    DetectHiddenWindows, %prevDetectHidden%
+    SetTitleMatchMode, %prevTitleMatch%
 
     if (response == "FAIL") {
         return 0
