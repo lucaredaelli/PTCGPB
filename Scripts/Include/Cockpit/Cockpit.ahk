@@ -3187,7 +3187,7 @@ Cockpit_AgeSortAcctRows(ByRef rows) {
 
 Cockpit_AgeInstSortKey(row, col) {
     if (col = 1) {
-        if (row.inst is number)
+        if (RegExMatch(row.inst, "^\d+$"))
             return "0" . Cockpit_AgePadInt(row.inst + 0, 8)
         return "1" . Cockpit_ToLower(row.inst)
     }
@@ -3205,7 +3205,7 @@ Cockpit_AgeAcctSortKey(row, col) {
         return Cockpit_ToLower(row.account)
 
     if (col = 2) {
-        if (row.inst is number)
+        if (RegExMatch(row.inst, "^\d+$"))
             return "0" . Cockpit_AgePadInt(row.inst + 0, 8)
         return "1" . Cockpit_ToLower(row.inst)
     }

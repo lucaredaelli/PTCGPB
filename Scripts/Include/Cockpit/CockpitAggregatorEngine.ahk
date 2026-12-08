@@ -386,7 +386,7 @@ Agg_IsInstanceScriptAlive(N) {
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    title := N . ".ahk ahk_class AutoHotkey"
+    title := "\" . N . ".ahk ahk_class AutoHotkey"
     found := WinExist(title) ? true : false
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
@@ -404,7 +404,7 @@ Agg_GetInstanceScriptPid(N) {
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    WinGet, pid, PID, % N . ".ahk ahk_class AutoHotkey"
+    WinGet, pid, PID, % "\" . N . ".ahk ahk_class AutoHotkey"
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
     return pid ? pid : 0

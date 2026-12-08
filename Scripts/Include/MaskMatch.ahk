@@ -112,7 +112,7 @@ MM_MaskSearch(pBitmap, mask, x1, y1, x2, y2) {
             ox := A_Index - 1
             ; a position dies when its misses can no longer let it beat best,
             ; or when they pass 25% of the mask - that low is a miss anyway
-            hits := 0, misses := 0, budget := total - bestHits, pos := oy * rw + ox
+            hits := 0, misses := 0, budget := total - bestHits, pos := oy * rw + ox + 1
             cap := Floor(total * 0.25)
             if (cap < budget)
                 budget := cap

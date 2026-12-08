@@ -337,6 +337,7 @@ GoToShopPack(packID, loadTimeoutSeconds := 60) {
     adbClick_wbb(204, 458)
     Delay(3)
     ; finding correct tab
+    session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
         if (FindOrLoseImage("Shop_SpecialTicket", 0, 0, , true)) {

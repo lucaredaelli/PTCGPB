@@ -784,7 +784,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         MidOfRun:
 
-        if(botConfig.get("deleteMethod") = "Inject 13P+" || botConfig.get("deleteMethod") = "Inject Missions" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum"))
+        if ((botConfig.get("deleteMethod") = "Inject 13P+" || botConfig.get("deleteMethod") = "Inject Missions") && session.get("accountOpenPacks") >= session.get("maxAccountPackNum"))
             Goto, EndOfRun
 
         if (checkShouldDoMissions()) {

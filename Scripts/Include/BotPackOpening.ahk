@@ -18,7 +18,7 @@ ensureMissionUserPrefsExist() {
                 }
             }
             Delay(1)
-            failSafeTime := (A_TickCount - failSafe) // 1000
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         }
 
         FindImageAndClick("Profile_EditNameButtonIcon", 210, 140, , 200) ; Open profile/stats page and wait
@@ -37,7 +37,7 @@ ensureMissionUserPrefsExist() {
                 }
             }
             Delay(1)
-            failSafeTime := (A_TickCount - failSafe) // 1000
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         }
 
     }
@@ -336,6 +336,8 @@ SelectPack(HG := false) {
             if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, , , 1)) {
                 break
             }
+            if (failSafeTime > 90)
+                restartGameInstance("Stuck at Move pack...")
         }
         Delay(2)
         selectedPack.additionalAction()
@@ -375,6 +377,8 @@ SelectPack(HG := false) {
                 if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, , , 1)) {
                     break
                 }
+                if (failSafeTime > 90)
+                    restartGameInstance("Stuck at Move pack...")
             }
             Delay(2)
             selectedPack.additionalAction()

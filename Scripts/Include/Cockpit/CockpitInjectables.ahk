@@ -62,10 +62,13 @@ Injectables_GetAll(instances, mode) {
 }
 
 Injectables_SourceWeight(source) {
-    if (source = "list_current") return 3
-        if (source = "list")         return 2
-            if (source = "raw")          return 1
-                return 0
+    if (source = "list_current")
+        return 3
+    if (source = "list")
+        return 2
+    if (source = "raw")
+        return 1
+    return 0
 }
 
 ;-------------------------------------------------------------------------------

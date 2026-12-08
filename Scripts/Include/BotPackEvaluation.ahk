@@ -662,20 +662,20 @@ CheckPack(stopEarly := false) {
     synthPackInfo["TypeCount"]["crown"]     := foundCrown
     session.set("currentPackInfo", synthPackInfo)
 
-    if (foundInvalid && botConfig.get("InvalidCheck")) {
-        logMessage := "Instance: " . session.get("scriptName") " | Invalid"
-        LogDebug(logMessage, "debug_cards.txt")
-        ; Skip invalid packs if invalidcheck is active
-        return
-    }
-
     if (foundInvalid) {
         logMessage := "Instance: " . session.get("scriptName") " | Doing Invalid Check"
         LogDebug(logMessage, "debug_cards.txt")
         ; Pack is invalid...
         foundInvalidGP := CardDetection_CheckGodPackDeferred(true, cards, false) ; GP is never ignored
 
-        if (foundInvalidGP){
+        if (foundInvalidGP) {
+            return
+        }
+        if (botConfig.get("InvalidCheck")) {
+            logMessage := "Instance: " . session.get("scriptName") " | Invalid"
+            LogDebug(logMessage, "debug_cards.txt")
+            ; Skip non-GP invalid packs if invalidcheck is active
+            IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
             return
         }
         if (!foundInvalidGP) {
