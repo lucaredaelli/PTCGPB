@@ -63,11 +63,19 @@ MuMuResolveFolder(baseFolder := "", useInstallConfig := true) {
 
 getMuMuFolder() {
     global botConfig
+    static cachedBase := ""
+    static cachedFolder := ""
 
     baseFolder := IsObject(botConfig) ? botConfig.get("folderPath") : ""
+    if (cachedFolder != "" && baseFolder = cachedBase)
+        return cachedFolder
+
     mumuFolder := MuMuResolveFolder(baseFolder)
-    if (mumuFolder != "")
+    if (mumuFolder != "") {
+        cachedBase := baseFolder
+        cachedFolder := mumuFolder
         return mumuFolder
+    }
 
     MsgBox, 16, , Can't Find MuMu, try old MuMu installer in Discord #announcements, otherwise double check your folder path setting!`nDefault path is C:\Program Files\Netease
     return ""
@@ -98,8 +106,18 @@ MuMuFindAdbPath(targetDir, preferAndroid15 := false) {
 }
 
 MuMuIsV5() {
+    static cachedFolder := ""
+    static cachedIsV5 := false
+
     mumuFolder := getMuMuFolder()
-    return (mumuFolder != "" && InStr(FileExist(mumuFolder . "\nx_main"), "D"))
+    if (mumuFolder = "")
+        return false
+    if (mumuFolder = cachedFolder)
+        return cachedIsV5
+
+    cachedFolder := mumuFolder
+    cachedIsV5 := InStr(FileExist(mumuFolder . "\nx_main"), "D") ? true : false
+    return cachedIsV5
 }
 
 MuMuBias() {

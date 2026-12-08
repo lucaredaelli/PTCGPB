@@ -92,6 +92,7 @@ global g_ageInstSortDir := 1
 global g_ageAcctSortCol := 4
 global g_ageAcctSortDir := 1
 global g_ageInstRowsCache := []
+global g_ageAcctAllRowsCache := []
 global g_ageAcctRowsCache := []
 global g_ageAcctMenuRow := 0
 global g_ageWindowH := 462
@@ -2509,7 +2510,7 @@ Cockpit_AgeApplyDynamicLayout(instancesConfigured) {
 }
 
 Cockpit_AgeRefresh() {
-    global g_ageGuiBuilt, botConfig, g_ageInstRowsCache, g_ageAcctRowsCache
+    global g_ageGuiBuilt, botConfig, g_ageInstRowsCache, g_ageAcctAllRowsCache, g_ageAcctRowsCache
     if (!g_ageGuiBuilt)
         return
 
@@ -2534,6 +2535,7 @@ Cockpit_AgeRefresh() {
         Gui, ListView, AgeAcctLv
         LV_Delete()
         g_ageInstRowsCache := []
+        g_ageAcctAllRowsCache := []
         g_ageAcctRowsCache := []
         return
     }
@@ -2632,20 +2634,25 @@ Cockpit_AgeRefresh() {
         visibleInstRows := 1
     Cockpit_AgeApplyDynamicLayout(visibleInstRows)
 
+    g_ageInstRowsCache := instRows
+    g_ageAcctAllRowsCache := acctRows
+    Cockpit_AgeRenderInstRows(instRows)
+    Cockpit_AgeApplyFiltersAndRender()
+
+    GuiControl, CockpitAge:, AgeStatusLbl, % "Mode: " . method . " | Updated: " . upd . " | Total: " . gTotal . " | Injectable: " . gReady . " | Cooling: " . gWait
+}
+
+Cockpit_AgeApplyFiltersAndRender() {
+    global g_ageAcctAllRowsCache, g_ageAcctRowsCache
     filteredRows := []
-    Loop, % acctRows.Length() {
-        row := acctRows[A_Index]
+    Loop, % g_ageAcctAllRowsCache.Length() {
+        row := g_ageAcctAllRowsCache[A_Index]
         if (Cockpit_AgeRowMatchesFilters(row))
             filteredRows.Push(row)
     }
     Cockpit_AgeSortAcctRows(filteredRows)
-
-    g_ageInstRowsCache := instRows
     g_ageAcctRowsCache := filteredRows
-    Cockpit_AgeRenderInstRows(instRows)
     Cockpit_AgeRenderAcctRows(filteredRows)
-
-    GuiControl, CockpitAge:, AgeStatusLbl, % "Mode: " . method . " | Updated: " . upd . " | Total: " . gTotal . " | Injectable: " . gReady . " | Cooling: " . gWait
 }
 
 Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts) {
@@ -2936,12 +2943,15 @@ return
 
 Cockpit_AgeFilterChanged:
     global AgeFilterText, AgeFilterStatus, AgeFilterInst
-        , g_ageFilterText, g_ageFilterStatus, g_ageFilterInst
+        , g_ageFilterText, g_ageFilterStatus, g_ageFilterInst, g_ageAcctAllRowsCache
     Gui, CockpitAge:Submit, NoHide
     g_ageFilterText := AgeFilterText
     g_ageFilterStatus := AgeFilterStatus
     g_ageFilterInst := AgeFilterInst
-    Cockpit_AgeRefresh()
+    if (IsObject(g_ageAcctAllRowsCache) && g_ageAcctAllRowsCache.Length() > 0)
+        Cockpit_AgeApplyFiltersAndRender()
+    else
+        Cockpit_AgeRefresh()
 return
 
 Cockpit_OnAgeInstLv:
@@ -3016,13 +3026,12 @@ Cockpit_AgeWriteInstRowsInPlace(ByRef rows) {
         Cockpit_AgeRenderInstRows(rows)
         return
     }
+    GuiControl, CockpitAge:-Redraw, AgeInstLv
     Loop, % rows.Length() {
         row := rows[A_Index]
-        LV_Modify(A_Index, "", row.inst)
-        LV_Modify(A_Index, "Col2", row.t)
-        LV_Modify(A_Index, "Col3", row.r)
-        LV_Modify(A_Index, "Col4", row.w)
+        LV_Modify(A_Index, "", row.inst, row.t, row.r, row.w)
     }
+    GuiControl, CockpitAge:+Redraw, AgeInstLv
 }
 
 Cockpit_AgeWriteAcctRowsInPlace(ByRef rows) {
@@ -3033,14 +3042,12 @@ Cockpit_AgeWriteAcctRowsInPlace(ByRef rows) {
         Cockpit_AgeRenderAcctRows(rows)
         return
     }
+    GuiControl, CockpitAge:-Redraw, AgeAcctLv
     Loop, % rows.Length() {
         row := rows[A_Index]
-        LV_Modify(A_Index, "", row.account)
-        LV_Modify(A_Index, "Col2", row.inst)
-        LV_Modify(A_Index, "Col3", row.login)
-        LV_Modify(A_Index, "Col4", row.gate)
-        LV_Modify(A_Index, "Col5", row.status)
+        LV_Modify(A_Index, "", row.account, row.inst, row.login, row.gate, row.status)
     }
+    GuiControl, CockpitAge:+Redraw, AgeAcctLv
 }
 
 Cockpit_AgeRenderInstRows(ByRef rows) {
