@@ -38,7 +38,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
     if (Message != DEFAULT_STATUS_MESSAGE)
         LogDebug(GuiName . ": " . Message)
 
-    Cockpit_WriteLiveMetrics(Message)
+    Cockpit_WriteLiveMetrics(Message, GuiName)
 
     guiWidth := 275
     guiheight := 40
@@ -99,8 +99,9 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
     }
 }
 
-Cockpit_WriteLiveMetrics(message) {
+Cockpit_WriteLiveMetrics(message, guiName := "") {
     global session
+    static lastPacks := "", lastRuns := "", lastUiState := "__UNSET__", lastAccount := "", wroteVer := false
 
     if (!IsObject(session))
         return
@@ -111,7 +112,56 @@ Cockpit_WriteLiveMetrics(message) {
 
     if !(RegExMatch(scriptName, "^\d+$") || scriptName = "Main")
         return
-    return
+
+    iniPath := session.get("scriptIniFile")
+    if (iniPath = "")
+        return
+
+    try {
+        emptyVal := ""
+        curAccount := Trim(session.get("accountFileName"))
+        if (!wroteVer) {
+            IniWrite, 1, %iniPath%, Metrics, liveMetricsVer
+            IniWrite, %emptyVal%, %iniPath%, Metrics, uiState
+            IniWrite, %emptyVal%, %iniPath%, Metrics, livePacks
+            IniWrite, %curAccount%, %iniPath%, Metrics, liveAccount
+            lastAccount := curAccount
+            lastUiState := ""
+            lastPacks := ""
+            wroteVer := true
+        } else if (curAccount != lastAccount) {
+            IniWrite, %curAccount%, %iniPath%, Metrics, liveAccount
+            IniWrite, %emptyVal%, %iniPath%, Metrics, livePacks
+            lastAccount := curAccount
+            lastPacks := ""
+        }
+
+        if (guiName = "AvgRuns" || InStr(message, "Packs:") || InStr(message, "Runs:")) {
+            if (RegExMatch(message, "i)Packs:\s*(\d+)", mp) && mp1 != lastPacks) {
+                IniWrite, %mp1%, %iniPath%, Metrics, livePacks
+                lastPacks := mp1
+            }
+            if (RegExMatch(message, "i)Runs:\s*(\d+)", mr) && mr1 != lastRuns) {
+                IniWrite, %mr1%, %iniPath%, Metrics, liveRuns
+                lastRuns := mr1
+            }
+        }
+
+        if (guiName = "" || guiName = "StatusMessage" || guiName = "NoEligibleAccount") {
+            low := message
+            StringLower, low, low
+            newUiState := ""
+            if (InStr(low, "pausing") || InStr(low, "paused"))
+                newUiState := "pausing"
+            else if (InStr(low, "no eligible accounts"))
+                newUiState := "idle"
+            if (newUiState != lastUiState) {
+                IniWrite, %newUiState%, %iniPath%, Metrics, uiState
+                lastUiState := newUiState
+            }
+        }
+    } catch {
+    }
 }
 
 SetReposition(){
