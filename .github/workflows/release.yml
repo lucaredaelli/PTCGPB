@@ -61,7 +61,7 @@ jobs:
           Pop-Location
           Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/cardimage.exe" -Destination Helper/cardimage.exe -Force
 
-      - name: Build native search DLLs
+      - name: Build native binaries
         shell: pwsh
         run: ./Build/Build-Native.ps1
 

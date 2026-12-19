@@ -35,11 +35,17 @@ $trackedFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ord
 $generatedPackageFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $null = $generatedPackageFiles.Add('Helper/carddb.exe')
 $null = $generatedPackageFiles.Add('Helper/cardimage.exe')
-$null = $generatedPackageFiles.Add('Scripts/Include/RegionCap.dll')
-$null = $generatedPackageFiles.Add('Scripts/Include/MaskMatch.dll')
 $nativeOutputs = @{
-    'Scripts/Native/RegionCap.cpp' = 'Scripts/Include/RegionCap.dll'
-    'Scripts/Native/MaskMatch.c' = 'Scripts/Include/MaskMatch.dll'
+    'Scripts/Native/RegionCap.cpp'       = 'Scripts/Include/RegionCap.dll'
+    'Scripts/Native/MaskMatch.c'         = 'Scripts/Include/MaskMatch.dll'
+    'Scripts/Native/NativeBridge.c'      = 'Scripts/Include/NativeBridge.dll'
+    'Scripts/Native/RegionCapClient.c'   = 'Scripts/Include/RegionCapClient.dll'
+    'Scripts/Native/VisionCore.c'        = 'Scripts/Include/VisionCore.dll'
+    'Scripts/Native/OcrBroker.c'         = 'Scripts/Include/OcrBroker.exe'
+    'Scripts/Native/RegionCapDaemon.cpp' = 'Scripts/Include/RegionCapDaemon.exe'
+}
+foreach ($outputRel in $nativeOutputs.Values) {
+    $null = $generatedPackageFiles.Add($outputRel)
 }
 foreach ($source in @($nativeOutputs.Keys)) {
     $sourcePath = Join-Path $repositoryRoot ($source.Replace('/', '\'))
