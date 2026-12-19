@@ -32,6 +32,8 @@ Prof_SettingsPath() {
         return A_ScriptDir . "\..\Settings.ini"
     if (FileExist(A_ScriptDir . "\..\..\Settings.ini"))
         return A_ScriptDir . "\..\..\Settings.ini"
+    if (FileExist(A_ScriptDir . "\..\..\..\Settings.ini"))
+        return A_ScriptDir . "\..\..\..\Settings.ini"
     return A_ScriptDir . "\Settings.ini"
 }
 
@@ -40,7 +42,26 @@ Prof_LogsDir() {
         return A_ScriptDir . "\..\Logs"
     if (FileExist(A_ScriptDir . "\..\..\Logs"))
         return A_ScriptDir . "\..\..\Logs"
+    if (FileExist(A_ScriptDir . "\..\..\..\Logs"))
+        return A_ScriptDir . "\..\..\..\Logs"
     return A_ScriptDir . "\Logs"
+}
+
+Prof_NowMs() {
+    static freq := 0
+    if (freq = 0) {
+        f := 0
+        if (DllCall("QueryPerformanceFrequency", "Int64*", f) && f > 0)
+            freq := f + 0.0
+        else
+            freq := -1
+    }
+    if (freq > 0) {
+        c := 0
+        if (DllCall("QueryPerformanceCounter", "Int64*", c))
+            return (c * 1000.0) / freq
+    }
+    return A_TickCount + 0.0
 }
 
 Prof_Scope(name) {
@@ -103,15 +124,32 @@ Prof_Report(path := "") {
         path := logsDir . "\profile_" . scriptName . "_" . A_Now . ".csv"
     }
 
-    FileDelete, %path%
-    FileAppend, % "Function,Calls,TotalMs,AvgMs,MinMs,MaxMs`n", %path%
-
+    csv := "Function,Calls,TotalMs,AvgMs,MinMs,MaxMs`n"
     for name, row in PROF_DATA {
-        avg := row.calls ? Round(row.total / row.calls, 2) : 0
-        FileAppend, % Prof_Csv(name) "," row.calls "," row.total "," avg "," row.min "," row.max "`n", %path%
+        avg := row.calls ? Round(row.total / row.calls, 3) : 0
+        totStr := Round(row.total, 2)
+        minStr := (row.min = "") ? 0 : Round(row.min, 3)
+        maxStr := Round(row.max, 3)
+        csv .= Prof_Csv(name) . "," . row.calls . "," . totStr . "," . avg . "," . minStr . "," . maxStr . "`n"
     }
 
+    tmpPath := path . ".tmp"
+    FileDelete, %tmpPath%
+    FileAppend, %csv%, %tmpPath%, UTF-8
+    FileMove, %tmpPath%, %path%, 1
+
     return path
+}
+
+Prof_SnapshotLive() {
+    global PROF_ENABLED
+    if (!PROF_ENABLED)
+        return ""
+    logsDir := Prof_LogsDir()
+    if (!FileExist(logsDir))
+        FileCreateDir, %logsDir%
+    scriptName := StrReplace(A_ScriptName, ".ahk")
+    return Prof_Report(logsDir . "\profile_" . scriptName . "_live.csv")
 }
 
 Prof_OnExit(exitReason, exitCode) {
@@ -128,11 +166,11 @@ Prof_Csv(value) {
 class ProfScope {
     __New(name) {
         this.name := name
-        this.start := A_TickCount
+        this.start := Prof_NowMs()
     }
 
     __Delete() {
-        Prof_Record(this.name, A_TickCount - this.start)
+        Prof_Record(this.name, Prof_NowMs() - this.start)
     }
 }
 
