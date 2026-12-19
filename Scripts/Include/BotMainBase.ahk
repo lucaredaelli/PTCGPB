@@ -9,8 +9,6 @@ CoordMode, Pixel, Screen
 #Include BotCommon.ahk
 #Include StringCompare.ahk
 
-InitializeHiddenConsole()
-
 ; Stubs: These functions are defined in the instance scripts but not needed here.
 ; CountShinedust (OCR.ahk) references it but is never called from here.
 GoToMain() {
@@ -20,6 +18,26 @@ TryDismisMyCardsTutorial(failSafeTime) {
     return
 }
 GetShinedust() {
+    return 0
+}
+
+; Main does not include BotBase, so it has no CleanupBeforeExit. Release the
+; native sessions before the process unloads its DLLs: an open MuMu IPC
+; connection or WGC capture session torn down during DLL unload makes the
+; process fail fast on exit. Runs once and never blocks.
+Main_CleanupBeforeExit(exitReason := "", exitCode := "") {
+    global g_regionCapMode
+    static done := false
+    if (done)
+        return 0
+    done := true
+    if (fnBridge := Func("NativeEngine_ShutdownBridge"))
+        fnBridge.Call()
+    if (g_regionCapMode = 1 && IsFunc("RegionCap_LoadDll")) {
+        dll := Func("RegionCap_LoadDll").Call()
+        if (dll != "")
+            DllCall(dll . "\HC_SetMode", "int", 2, "int")
+    }
     return 0
 }
 pToken := Gdip_Startup()
@@ -37,6 +55,8 @@ session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: fr
 session.set("scriptName", StrReplace(A_ScriptName, ".ahk"))
 session.set("winTitle", StrReplace(A_ScriptName, ".ahk"))
 session.set("scriptIniFile", A_ScriptDir . "\" . session.get("scriptName") . ".ini")
+InitializeHiddenConsole()
+OnExit("Main_CleanupBeforeExit")
 session.set("autoUseGPTest", botConfig.get("autoUseGPTest"))
 session.set("TestTime", botConfig.get("TestTime"))
 session.set("hasUnopenedPack", botConfig.get("hasUnopenedPack"))
@@ -140,6 +160,11 @@ if(session.get("isDead")){
 }
 startPTCGPApp(true)
 waitUntilActivatePTCGPApp()
+
+if (botConfig.get("useFastScreenCapture") = "1" || (IsFunc("NativeEngine_Enabled") && Func("NativeEngine_Enabled").Call())) {
+    CreateStatusMessage("Testing fast screen capture...",,,, false)
+    RegionCap_SelfTest(getMuMuHwnd(session.get("winTitle")))
+}
 
 ; Dismiss in-game data download dialogs if the app is still syncing
 session.set("failSafe", A_TickCount)

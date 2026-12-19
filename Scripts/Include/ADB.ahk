@@ -11,6 +11,18 @@ ADB_LogTrace(message) {
     LogTrace("[" . A_ScriptName . "] " . message, "ADB.txt")
 }
 
+ADB_NativeFn(name) {
+    static cache := {}
+    if (!cache.HasKey(name))
+        cache[name] := Func(name)
+    return cache[name]
+}
+
+ADB_BridgeReady() {
+    fn := ADB_NativeFn("NativeEngine_BridgeReady")
+    return (fn ? fn.Call() : false)
+}
+
 setADBBaseInfo(){
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("setADBBaseInfo started")
@@ -164,6 +176,7 @@ findAdbPorts() {
         ExitApp
     }
 
+    mumuRoot := mumuFolder
     mumuFolder = %mumuFolder%\vms\*
 
     ; Loop through all directories in the base folder
@@ -197,6 +210,10 @@ findAdbPorts() {
                 if(playerName1 = session.get("scriptName")) {
                     ADB_LogTrace("Matched MuMu playerName=" . playerName1 . " adbPort=" . adbPortValue . " android15=" . (InStr(folder, "MuMuPlayerGlobal-15.0") ? 1 : 0))
                     session.set("muMuAndroid15", InStr(folder, "MuMuPlayerGlobal-15.0") ? 1 : 0)
+                    session.set("mumuFolder", mumuRoot)
+                    vmIndex := RegExMatch(folder, "-(\d+)$", folderIdxMatch) ? (folderIdxMatch1 + 0) : MuMuGetInstanceIndex(playerName1)
+                    if (vmIndex != "")
+                        session.set("mumuVmIndex", vmIndex)
                     adbHostValue := "127.0.0.1"
                     if (ResolveMuMuAdbEndpoint(folder, playerName1, bridgeHost, bridgePort)) {
                         adbHostValue := bridgeHost
@@ -239,6 +256,9 @@ RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
                 shellResult := CmdRet(session.get("adbPath") . " -s " . ip . " shell echo ready")
                 if (InStr(shellResult, "ready")) {
                     ADB_CloseShell()
+                    isPTCGPAppInFocus("invalidate")
+                    if (fn := ADB_NativeFn("NativeEngine_ResetIpc"))
+                        fn.Call()
                     session.set("adbRootCheckedPort", "")
                     session.set("adbMuMuConfigured", false)
                     session.set("ptcgpbHelperVerified", false)
@@ -316,30 +336,41 @@ DisableBackgroundServices() {
 
     deviceAddress := AdbAddress()
     ADB_LogTrace("DisableBackgroundServices started deviceAddress=" . deviceAddress)
-    commands := []
-    ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/.chimera.PersistentIntentOperationService"" 2> /dev/null")
-    ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/com.google.android.location.reporting.service.ReportingAndroidService"" 2> /dev/null")
-    commands.Push("pm disable-user --user 0 com.mumu.store 2> /dev/null")
-    ;commands.Push("pm disable-user --user 0 com.android.chromium 2> /dev/null")
-    commands.Push("pm disable-user --user 0 com.android.documentsui 2> /dev/null")
-    commands.Push("pm disable-user --user 0 com.android.gallery3d 2> /dev/null")
-    commands.Push("pm disable-user --user 0 com.netease.mumu.cloner 2> /dev/null")
-
-    for index, command in commands {
-        fullCommand := """" . session.get("adbPath") . """ -s " . deviceAddress . " shell " . command
-        ADB_LogTrace("DisableBackgroundServices command=" . command)
+    joinedCmd := "pm disable-user --user 0 com.mumu.store 2> /dev/null; "
+        . "pm disable-user --user 0 com.android.documentsui 2> /dev/null; "
+        . "pm disable-user --user 0 com.android.gallery3d 2> /dev/null; "
+        . "pm disable-user --user 0 com.netease.mumu.cloner 2> /dev/null"
+    ADB_LogTrace("DisableBackgroundServices command=" . joinedCmd)
+    if (ADB_HasLiveShell()) {
+        adbWriteRaw(joinedCmd, false, 15000)
+        ADB_LogTrace("DisableBackgroundServices done (persistent shell)")
+    } else {
+        fullCommand := """" . session.get("adbPath") . """ -s " . deviceAddress . " shell """ . joinedCmd . """"
         result := CmdRet(fullCommand)
         ADB_LogTrace("DisableBackgroundServices result=" . Trim(result))
     }
+}
+
+ADB_HasLiveShell() {
+    global session
+    if (!IsObject(session))
+        return false
+    sh := session.get("adbShell")
+    return IsObject(sh) && !adbShellIsDead(sh, false)
 }
 
 ADB_CloseShell() {
     global session
     oldShell := session.get("adbShell")
     if (IsObject(oldShell)) {
-        try {
-            oldShell.Terminate()
-        } catch {
+        if (oldShell._isNativePipe) {
+            if (fn := ADB_NativeFn("NativeEngine_PsClose"))
+                fn.Call(oldShell.slot)
+        } else {
+            try {
+                oldShell.Terminate()
+            } catch {
+            }
         }
     }
     session.set("adbShell", "")
@@ -365,7 +396,7 @@ initializeAdbShell() {
 
     Loop {
         try {
-            if (!IsObject(session.get("adbShell")) || session.get("adbShell").Status != 0) {
+            if (adbShellIsDead(session.get("adbShell"), false)) {
                 ADB_LogTrace("initializeAdbShell creating new shell")
                 ADB_CloseShell()
 
@@ -387,24 +418,50 @@ initializeAdbShell() {
 
                 adbAddr := AdbAddress()
                 quotedAdb := """" . adbPath . """"
+                useBridge := ADB_BridgeReady()
 
                 ; Only run `adb root` on first connect to this endpoint or after restart/zygote reset.
                 ; Running `adb root` on every shell reconnect restarts adbd and drops concurrent commands.
                 if (session.get("adbRootCheckedPort") != adbAddr) {
                     ADB_LogTrace("initializeAdbShell adb root addr=" . adbAddr)
-                    RunWait, % quotedAdb . " -s " . adbAddr . " root", , Hide UseErrorLevel
-                    if (!ErrorLevel)
-                        session.set("adbRootCheckedPort", adbAddr)
+                    if (useBridge && (fnRunOnce := ADB_NativeFn("NativeEngine_PsRunOnce"))) {
+                        rootOut := fnRunOnce.Call(quotedAdb . " -s " . adbAddr . " root", 10000)
+                        if (rootOut != "" && !InStr(rootOut, "error") && !InStr(rootOut, "offline"))
+                            session.set("adbRootCheckedPort", adbAddr)
+                    } else {
+                        RunWait, % quotedAdb . " -s " . adbAddr . " root", , Hide UseErrorLevel
+                        if (!ErrorLevel)
+                            session.set("adbRootCheckedPort", adbAddr)
+                    }
                 }
 
-                ; Attempt to start adb shell
-                ADB_LogTrace("initializeAdbShell exec adb shell addr=" . adbAddr)
-                session.set("adbShell", ComObjCreate("WScript.Shell").Exec(quotedAdb . " -s " . adbAddr . " shell"))
-                ADB_AssignToShellJob(session.get("adbShell").ProcessID)
+                ; Attempt to start adb shell (zero-conhost pipe shell when NativeBridge is enabled)
+                ADB_LogTrace("initializeAdbShell exec adb shell addr=" . adbAddr . " bridge=" . (useBridge ? 1 : 0))
+                startedNative := false
+                if (useBridge && (fnPsStart := ADB_NativeFn("NativeEngine_PsStart"))) {
+                    slot := fnPsStart.Call(quotedAdb . " -s " . adbAddr . " shell")
+                    if (slot >= 0) {
+                        fnPid := ADB_NativeFn("NativeEngine_PsGetPid")
+                        fnAlive := ADB_NativeFn("NativeEngine_PsIsAlive")
+                        session.set("adbShell", {_isNativePipe: true, slot: slot, ProcessID: (fnPid ? fnPid.Call(slot) : 0), Status: 0})
+                        Sleep, 200
+                        if (fnAlive && fnAlive.Call(slot)) {
+                            if (fnIpc := ADB_NativeFn("NativeEngine_EnsureIpc"))
+                                fnIpc.Call()
+                            startedNative := true
+                        } else {
+                            ADB_CloseShell()
+                        }
+                    }
+                }
+                if (!startedNative) {
+                    session.set("adbShell", ComObjCreate("WScript.Shell").Exec(quotedAdb . " -s " . adbAddr . " shell"))
+                    ADB_AssignToShellJob(session.get("adbShell").ProcessID)
+                    Sleep, 500
+                }
 
                 ; Ensure adbShell is running
-                Sleep, 500
-                if (session.get("adbShell").Status != 0) {
+                if (adbShellIsDead(session.get("adbShell"), false)) {
                     RetryCount++
                     ADB_CloseShell()
                     disconnectionResult := CmdRet(quotedAdb . " disconnect " . adbAddr)
@@ -420,7 +477,7 @@ initializeAdbShell() {
             }
 
             ; If adbShell is running, break loop
-            if (IsObject(session.get("adbShell")) && session.get("adbShell").Status = 0) {
+            if (!adbShellIsDead(session.get("adbShell"), false)) {
                 ADB_LogTrace("initializeAdbShell ready pid=" . session.get("adbShell").ProcessID)
                 break
             }
@@ -581,6 +638,7 @@ startPTCGPApp(isMain := false) {
     global session
 
     ADB_LogTrace("startPTCGPApp started")
+    isPTCGPAppInFocus("invalidate")
     clearPTCGPAppLogcat()
     if (IsObject(session))
         session.set("ptcgpAppPid", "")
@@ -643,6 +701,7 @@ startPTCGPApp_ApplyMetadataLanguage(loadFile) {
 
 closePTCGPApp(){
     prof := Prof_Scope(A_ThisFunc)
+    isPTCGPAppInFocus("invalidate")
     adbWriteRaw("am force-stop jp.pokemon.pokemontcgp")
     adbWriteRaw("rm -f /data/data/jp.pokemon.pokemontcgp/files/UserPreferences/v1/MissionUserPrefs")
     DelayH(100)
@@ -747,20 +806,38 @@ adbCameraDenied(output) {
     return InStr(output, "granted=false") && InStr(output, "USER_FIXED") && InStr(output, "Uid mode: CAMERA: ignore")
 }
 
-isPTCGPAppInFocus() {
+isPTCGPAppInFocus(action := "") {
     prof := Prof_Scope(A_ThisFunc)
     global session
+    static lastFocusOk := false, lastFocusTick := 0
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
-    if (result = "")
-        result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+    if (action = "invalidate") {
+        lastFocusOk := false
+        lastFocusTick := 0
+        return false
+    }
+
+    if (lastFocusOk && (A_TickCount - lastFocusTick) < 1500)
+        return true
+
+    if (ADB_HasLiveShell()) {
+        result := adbWriteRaw("out=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'); [ -n ""$out"" ] && printf '%s\n' ""$out"" || dumpsys window | grep -E 'mCurrentFocus'", true, 10000)
+    } else {
+        adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+        result := CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
+        if (result = "")
+            result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+    }
+    inFocus := InStr(result, "jp.pokemon.pokemontcgp")
+    lastFocusOk := (inFocus ? true : false)
+    lastFocusTick := A_TickCount
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
-    return InStr(result, "jp.pokemon.pokemontcgp")
+    return inFocus
 }
 
 bringPTCGPAppToForeground() {
     prof := Prof_Scope(A_ThisFunc)
+    isPTCGPAppInFocus("invalidate")
     ADB_LogTrace("bringPTCGPAppToForeground")
     adbWriteRaw("am start -n jp.pokemon.pokemontcgp/com.unity3d.player.UnityPlayerActivity -f 0x20000000")
     DelayH(100)
@@ -865,8 +942,12 @@ isTerminatePTCGPHelperApp(){
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell pidof ptcgpb")
+    if (ADB_HasLiveShell()) {
+        result := adbWriteRaw("pidof ptcgpb", true, 10000)
+    } else {
+        adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+        result := CmdRet(adbCommand . " shell pidof ptcgpb")
+    }
     ADB_LogTrace("isTerminatePTCGPHelperApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
         return false
@@ -879,8 +960,12 @@ isTerminatePTCGPApp() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
+    if (ADB_HasLiveShell()) {
+        result := adbWriteRaw("pidof jp.pokemon.pokemontcgp", true, 10000)
+    } else {
+        adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+        result := CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
+    }
     ADB_LogTrace("isTerminatePTCGPApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
         return false
@@ -915,6 +1000,24 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "", doneMarker
     result := ""
     status := ""
     startTime := A_TickCount
+
+    shell := session.get("adbShell")
+    if (IsObject(shell) && shell._isNativePipe) {
+        effTimeout := (timeoutMs > 0) ? timeoutMs : 60000
+        fnRead := ADB_NativeFn("NativeEngine_PsReadObj")
+        res := fnRead ? fnRead.Call(shell.slot, doneMarker, effTimeout) : {ok: false, text: "", status: "dead"}
+        status := res.status
+        result := isReturning ? res.text : ""
+        if (res.ok)
+            return result
+        if (status = "timeout")
+            ADB_LogTrace("adbWriteRaw timeout elapsedMs=" . (A_TickCount - startTime) . " command=" . ADB_RedactCommand(command))
+        else
+            ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
+        ADB_CloseShell()
+        initializeAdbShell()
+        return isReturning ? result : ""
+    }
 
     Loop {
         shell := session.get("adbShell")
@@ -973,6 +1076,11 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "", doneMarker
 ; checkProcess=false only reads the exec object's Status (cheap). checkProcess=true also
 ; asks Windows whether adb.exe still exists, which costs ~14ms.
 adbShellIsDead(shell, checkProcess := false) {
+    if (IsObject(shell) && shell._isNativePipe) {
+        fnAlive := ADB_NativeFn("NativeEngine_PsIsAlive")
+        return !(fnAlive && fnAlive.Call(shell.slot))
+    }
+
     if (!IsObject(shell) || shell.Status != 0)
         return true
 
@@ -1039,7 +1147,14 @@ adbWriteNoWait(command) {
             }
             marker := ADB_NextDoneMarker()
             ADB_LogTrace("adbWriteNoWait send command=" . ADB_RedactCommand(command))
-            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
+            shell := session.get("adbShell")
+            if (shell._isNativePipe) {
+                fnWrite := ADB_NativeFn("NativeEngine_PsWriteLine")
+                if (!fnWrite || fnWrite.Call(shell.slot, command . ";echo " . marker . ";") < 0)
+                    throw Exception("NativeBridge PS_WriteLine failed")
+            } else {
+                shell.StdIn.WriteLine(command . ";echo " . marker . ";")
+            }
             session.set("adbPendingMarker", marker)
             session.set("adbPendingAcks", 1)
             return true
@@ -1070,7 +1185,14 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
             }
             marker := ADB_NextDoneMarker()
             ADB_LogTrace("adbWriteRaw send returning=" . (isReturning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
-            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
+            shell := session.get("adbShell")
+            if (shell._isNativePipe) {
+                fnWrite := ADB_NativeFn("NativeEngine_PsWriteLine")
+                if (!fnWrite || fnWrite.Call(shell.slot, command . ";echo " . marker . ";") < 0)
+                    throw Exception("NativeBridge PS_WriteLine failed")
+            } else {
+                shell.StdIn.WriteLine(command . ";echo " . marker . ";")
+            }
 
             status := ""
             result := adbReadUntilDone(isReturning, timeoutMs, status, command, marker)
@@ -1113,7 +1235,7 @@ waitadb(){
 adbClick(X, Y) {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig
-    static clickCommands := Object()
+    static clickCommands := Object(), clickCoords := Object()
     static lastClickTime := 0
     static convX := 540/283, convY := 960/488, offset :=40
 
@@ -1133,10 +1255,25 @@ adbClick(X, Y) {
 
     key := X << 16 | Y
 
+    if (!clickCoords.HasKey(key))
+        clickCoords[key] := [Round(X * convX), Round((Y - offset) * convY)]
+    coords := clickCoords[key]
+
+    if (ADB_BridgeReady()) {
+        if (adbPendingAckCount() > 0)
+            adbDrainPendingCommands()
+        if ((fnTap := ADB_NativeFn("NativeEngine_IpcTap")) && fnTap.Call(coords[1], coords[2], 15)) {
+            ADB_LogTrace("adbClick logical=(" . X . "," . Y . ") ipc=(" . coords[1] . "," . coords[2] . ")")
+            ImageFrameCache_Invalidate()
+            lastClickTime := A_TickCount
+            return
+        }
+    }
+
     if (!clickCommands.HasKey(key)) {
         clickCommands[key] := Format("input tap {} {}"
-            , Round(X * convX)
-            , Round((Y - offset) * convY))
+            , coords[1]
+            , coords[2])
     }
     ADB_LogTrace("adbClick logical=(" . X . "," . Y . ") command=" . clickCommands[key])
     adbWriteNoWait(clickCommands[key])
@@ -1147,6 +1284,15 @@ adbClick(X, Y) {
 adbInput(name) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbInput chars=" . StrLen(name))
+    if (ADB_BridgeReady()) {
+        if (adbPendingAckCount() > 0)
+            adbDrainPendingCommands()
+        if ((fnText := ADB_NativeFn("NativeEngine_IpcText")) && fnText.Call(name)) {
+            ImageFrameCache_Invalidate()
+            waitadb()
+            return
+        }
+    }
     adbWriteRaw("input text " . name)
     ImageFrameCache_Invalidate()
     waitadb()
@@ -1155,6 +1301,15 @@ adbInput(name) {
 adbInputEvent(event) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbInputEvent event=" . event)
+    if (!InStr(event, " ") && ADB_BridgeReady()) {
+        if (adbPendingAckCount() > 0)
+            adbDrainPendingCommands()
+        if ((fnKey := ADB_NativeFn("NativeEngine_IpcKeyAndroid")) && fnKey.Call(event, 15)) {
+            ImageFrameCache_Invalidate()
+            waitadb()
+            return
+        }
+    }
     if InStr(event, " ") {
         ; If the event uses a space, we use keycombination
         adbWriteNoWait("input keycombination " . event)
@@ -1170,6 +1325,16 @@ adbInputEvent(event) {
 adbSwipe(params) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbSwipe params=" . params)
+    if (ADB_BridgeReady() && RegExMatch(Trim(params), "^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+(\d+))?$", m)) {
+        if (adbPendingAckCount() > 0)
+            adbDrainPendingCommands()
+        durMs := (m5 != "") ? (m5 + 0) : 300
+        if ((fnSwipe := ADB_NativeFn("NativeEngine_IpcSwipe")) && fnSwipe.Call(m1 + 0, m2 + 0, m3 + 0, m4 + 0, durMs)) {
+            ImageFrameCache_Invalidate()
+            waitadb()
+            return
+        }
+    }
     adbWriteRaw("input swipe " . params)
     ImageFrameCache_Invalidate()
     waitadb()
@@ -1194,6 +1359,15 @@ adbTakeScreenshot(outputFile) {
     SplitPath, outputFile, , outputDir
     if (outputDir && !FileExist(outputDir)) {
         FileCreateDir, %outputDir%
+    }
+
+    if (ADB_BridgeReady()) {
+        if (adbPendingAckCount() > 0)
+            adbDrainPendingCommands()
+        if ((fnCap := ADB_NativeFn("NativeEngine_IpcCapturePng")) && fnCap.Call(outputFile)) {
+            ADB_LogTrace("adbTakeScreenshot ipc outputFile=" . outputFile)
+            return true
+        }
     }
 
     deviceAddress := AdbAddress()

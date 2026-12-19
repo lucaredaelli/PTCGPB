@@ -78,6 +78,10 @@ CleanupBeforeExit(exitReason := "", exitCode := ""){
     done := true
 
     TerminateHelperOnExit()
+    if (IsObject(adbSh := session.get("adbShell")) && adbSh._isNativePipe && (fnClose := Func("ADB_CloseShell")))
+        fnClose.Call()
+    if (fnBridge := Func("NativeEngine_ShutdownBridge"))
+        fnBridge.Call()
     CloseCardDatabase(session.get("deviceAccount"))
     AccountMetadata_CloseTempForInstance(session.get("scriptName"))
     allSpecialEventDispose()
