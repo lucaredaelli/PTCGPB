@@ -972,6 +972,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         ; Log to file
         LogInfo("Run finished | Packs: " . session.get("packsThisRun") . " | Total time: " . session.get("mminutes") . "m " . session.get("sseconds") . "s | Avg: " . session.get("aminutes") . "m " . session.get("aseconds") . "s | Runs: " . session.get("rerolls"))
+        Prof_SnapshotLive()
 
         SendMetadataToPTCGPB(session.get("packsThisRun"))
 
