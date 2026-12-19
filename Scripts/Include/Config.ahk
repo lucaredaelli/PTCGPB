@@ -71,6 +71,7 @@
         , "disableFailsafe": 0
         , "logLevel": "info"
         , "useFastScreenCapture": 0
+        , "useNativeEngine": 0
         , "verboseLogging": 0
         , "stopPreference": ""
         , "stopPreferenceSingle": ""
@@ -174,6 +175,7 @@
     }
 
     loadSettingsToConfig(configType := "ALL"){
+        prof := IsFunc("Prof_Scope") ? Func("Prof_Scope").Call(A_ThisFunc) : ""
         if(configType = "ALL"){
             For idx, configObj in this.botConfigs {
                 this.loadIniSectionFromSettingsFile(idx)

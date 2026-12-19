@@ -120,14 +120,24 @@ RapidOcr_Run(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
             cX := 0, cY := 0
     }
 
-    cmd := """" . exe . """ --image_path """ . ocrFile . """ --ensureLogger 0 --doAngle 0 --mostAngle 0" . RapidOcr_LangArgs(ocrTag)
-    scriptName := IsObject(session) ? session.get("scriptName") : "ocr"
-    outFile := A_Temp . "\rapidocr_" . scriptName . ".json"
-    RunWait, %ComSpec% /c cd /d "%exeDir%" && %cmd% > "%outFile%", , Hide
-    if (!FileExist(outFile))
-        return ""
-    FileRead, json, *P65001 %outFile%
-    FileDelete, %outFile%
+    json := ""
+    if (IsFunc("NativeEngine_Enabled") && IsFunc("NativeEngine_OcrRunJson")) {
+        fnEn := "NativeEngine_Enabled"
+        if (%fnEn%()) {
+            fnOcr := "NativeEngine_OcrRunJson"
+            json := %fnOcr%(ocrFile, ocrTag)
+        }
+    }
+    if (json = "") {
+        cmd := """" . exe . """ --image_path """ . ocrFile . """ --ensureLogger 0 --doAngle 0 --mostAngle 0" . RapidOcr_LangArgs(ocrTag)
+        scriptName := IsObject(session) ? session.get("scriptName") : "ocr"
+        outFile := A_Temp . "\rapidocr_" . scriptName . ".json"
+        RunWait, %ComSpec% /c cd /d "%exeDir%" && %cmd% > "%outFile%", , Hide
+        if (!FileExist(outFile))
+            return ""
+        FileRead, json, *P65001 %outFile%
+        FileDelete, %outFile%
+    }
 
     words := []
     pos := 1

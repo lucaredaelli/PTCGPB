@@ -9,8 +9,6 @@ CoordMode, Pixel, Screen
 #Include BotCommon.ahk
 #Include StringCompare.ahk
 
-InitializeHiddenConsole()
-
 ; Stubs: These functions are defined in the instance scripts but not needed here.
 ; CountShinedust (OCR.ahk) references it but is never called from here.
 GoToMain() {
@@ -37,6 +35,7 @@ session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: fr
 session.set("scriptName", StrReplace(A_ScriptName, ".ahk"))
 session.set("winTitle", StrReplace(A_ScriptName, ".ahk"))
 session.set("scriptIniFile", A_ScriptDir . "\" . session.get("scriptName") . ".ini")
+InitializeHiddenConsole()
 session.set("autoUseGPTest", botConfig.get("autoUseGPTest"))
 session.set("TestTime", botConfig.get("TestTime"))
 session.set("hasUnopenedPack", botConfig.get("hasUnopenedPack"))
@@ -140,6 +139,11 @@ if(session.get("isDead")){
 }
 startPTCGPApp(true)
 waitUntilActivatePTCGPApp()
+
+if (botConfig.get("useFastScreenCapture") = "1" || (IsFunc("NativeEngine_Enabled") && Func("NativeEngine_Enabled").Call())) {
+    CreateStatusMessage("Testing fast screen capture...",,,, false)
+    RegionCap_SelfTest(getMuMuHwnd(session.get("winTitle")))
+}
 
 ; Dismiss in-game data download dialogs if the app is still syncing
 session.set("failSafe", A_TickCount)

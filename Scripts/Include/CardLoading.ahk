@@ -78,6 +78,12 @@ CardLoading_ScoreLayout(pBitmap, cardCount) {
 ; larger one (the 1-card slot is also the middle slot of the 3-card layout).
 ;-------------------------------------------------------------------------------
 CardLoading_FindLoadedLayout(pBitmap) {
+    if (pBitmap = 0 && IsFunc("NativeEngine_CardLoadingFindLayout")) {
+        fn := "NativeEngine_CardLoadingFindLayout"
+        fastRes := %fn%(CardLoading_NeedleDir)
+        if (fastRes >= 0)
+            return fastRes
+    }
     layouts := CardLoading_Layouts()
     Loop, 6 {
         count := 7 - A_Index
