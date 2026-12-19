@@ -90,6 +90,7 @@ CockpitState_GetSection(section) {
 }
 
 CockpitState_Read() {
+    prof := Prof_Scope(A_ThisFunc)
     state := { "Schema": {}, "Global": {}, "Eta": {}, "Queues": {}
         , "Throughput": {}, "ModeStats": {}, "Runtime": {}, "Events": {}
         , "Alerts": {}, "Main": {}, "Instances": [] }

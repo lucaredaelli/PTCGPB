@@ -512,6 +512,7 @@ Return
 
 Cockpit_PollMainTab() {
     global g_ageStandalone, g_cockpitMainTabIdx
+    prof := Prof_Scope(A_ThisFunc)
     if (g_ageStandalone)
         return
     Gui, Cockpit:Default
@@ -528,6 +529,7 @@ Cockpit_PollMainTab() {
 
 Cockpit_RefreshBody(skipHeader := false) {
     global g_cockpitStartEpoch, g_ageStandalone
+    prof := Prof_Scope(A_ThisFunc)
     Gui, Cockpit:Default
     Cockpit_PollMainTab()
     state := CockpitState_Read()
@@ -583,6 +585,7 @@ Cockpit_ShouldAutoCloseOnAllDead(state) {
 Cockpit_RenderHeader(state, stale := false) {
     global THEME_TEXT, THEME_MUTED, THEME_ACCENT, THEME_SUCCESS, THEME_WARN, THEME_DANGER
         , g_cockpitStartEpoch
+    prof := Prof_Scope(A_ThisFunc)
     g := state["Global"]
     e := state["Eta"]
     q := state["Queues"]
@@ -711,6 +714,7 @@ Cockpit_RenderHeader(state, stale := false) {
 Cockpit_RenderInstances(state) {
     global g_lastLvRowSigs, g_rowMetaByRow, g_lvSortKey, g_lvSortDir, g_lvColOrder
         , g_cockpitMainTabIdx
+    prof := Prof_Scope(A_ThisFunc)
 
     ; ListView repaint is costly; defer row/column churn while Recent events tab is visible.
     if (g_cockpitMainTabIdx != 1)
@@ -1090,6 +1094,7 @@ Cockpit_PadFixed(field, width) {
 ;===============================================================================
 Cockpit_RenderEvents(state) {
     global g_eventFilter, g_lastEventsText, g_cockpitMainTabIdx
+    prof := Prof_Scope(A_ThisFunc)
 
     evtShowCtl := g_cockpitMainTabIdx = 2
     events := state["Events"]

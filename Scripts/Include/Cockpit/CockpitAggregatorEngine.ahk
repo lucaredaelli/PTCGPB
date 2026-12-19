@@ -58,7 +58,13 @@ Agg_InitEngine() {
 }
 
 Agg_TickBody() {
-    global g_aggState, g_aggSessionStartEpoch, g_aggLastShiftEpoch, g_aggLastMode, botConfig
+    global g_aggState, g_aggSessionStartEpoch, g_aggLastShiftEpoch, g_aggLastMode, botConfig, PROF_ENABLED
+    static lastProfFlushTick := 0
+    prof := Prof_Scope(A_ThisFunc)
+    if (PROF_ENABLED && (!lastProfFlushTick || (A_TickCount - lastProfFlushTick) >= 60000)) {
+        lastProfFlushTick := A_TickCount
+        Prof_SnapshotLive()
+    }
 
     botConfig.loadSettingsToConfig("ALL")
     instancesConfigured := (botConfig.get("Instances") + 0)
@@ -99,6 +105,7 @@ Agg_TickBody() {
     instancesDead := 0
     instancesIdle := 0
 
+    guiCache := ""
     Loop, % instancesConfigured {
         N := A_Index
         info := Agg_ReadInstanceIni(N)
@@ -166,17 +173,24 @@ Agg_TickBody() {
             }
         }
 
-        ; Overlays/AvgRuns/StatusMessage are AutoHotkeyGUI on the script PID (+Owner MuMu).
-        ; WinGetText title match fails for Gui names reliably; enumerate by PID instead.
-        guiTxt := Agg_ReadInstanceOverlayText(N)
-        if (guiTxt = "")
-            guiTxt := Agg_ReadInstanceStatusGuiText(N)
-        uiState := Agg_ParseOverlayStatus(guiTxt)
-        livePacks := Agg_ParseOverlayPacks(guiTxt)
+        if (info.liveMetricsVer >= 1) {
+            uiState := info.uiState
+            livePacks := (info.liveAccount = "" || info.liveAccount = accountFromIni) ? info.livePacks : -1
+            overlayRuns := info.liveRuns
+        } else {
+            ; Legacy fallback for workers not yet reloaded: one WinGet List per tick
+            ; with non-blocking SendMessageTimeoutW (15ms max, SMTO_ABORTIFHUNG).
+            if (!IsObject(guiCache))
+                guiCache := Agg_BuildGuiOverlayCache()
+            scriptPid := Agg_GetInstanceScriptPid(N)
+            ownerHwnd := Agg_GetInstanceWindowHwnd(N)
+            guiTxt := Agg_LookupGuiOverlayText(guiCache, scriptPid, ownerHwnd)
+            uiState := Agg_ParseOverlayStatus(guiTxt)
+            livePacks := Agg_ParseOverlayPacks(guiTxt)
+            overlayRuns := Agg_ParseOverlayRuns(guiTxt)
+        }
         if (livePacks >= 0)
             prev.livePacks := livePacks
-
-        overlayRuns := Agg_ParseOverlayRuns(guiTxt)
         ; ListView Runs: prefer AvgRuns "Runs:" (same scrape as packs); else INI Metrics\rerolls; else ring samples.
         if (overlayRuns >= 0)
             prev.runsDisplayed := overlayRuns + 0
@@ -329,9 +343,11 @@ Agg_TickBody() {
 }
 
 Agg_ReadInstanceIni(N) {
+    prof := Prof_Scope(A_ThisFunc)
     path := getScriptBaseFolder() . "\Scripts\" . N . ".ini"
     info := { "lastStartEpoch": 0, "lastEndEpoch": 0, "rerolls": 0
-        , "currentAccount": "" }
+        , "currentAccount": "", "liveAccount": "", "liveMetricsVer": 0, "livePacks": -1
+        , "liveRuns": -1, "uiState": "" }
 
     if (!FileExist(path))
         return info
@@ -341,6 +357,13 @@ Agg_ReadInstanceIni(N) {
     info.lastEndEpoch := CockpitState_SecGet(m, "LastEndEpoch", 0) + 0
     info.rerolls := CockpitState_SecGet(m, "rerolls", 0) + 0
     info.currentAccount := CockpitState_SecGet(m, "currentAccount")
+    info.liveAccount := Trim(CockpitState_SecGet(m, "liveAccount", ""))
+    info.liveMetricsVer := CockpitState_SecGet(m, "liveMetricsVer", 0) + 0
+    lpRaw := Trim(CockpitState_SecGet(m, "livePacks", ""))
+    info.livePacks := (lpRaw != "") ? (lpRaw + 0) : -1
+    lrRaw := Trim(CockpitState_SecGet(m, "liveRuns", ""))
+    info.liveRuns := (lrRaw != "") ? (lrRaw + 0) : -1
+    info.uiState := CockpitState_SecGet(m, "uiState", "")
 
     return info
 }
@@ -352,13 +375,15 @@ Agg_ReadMainIni() {
     if (!FileExist(path))
         return info
 
-    IniRead, id, %path%, Metrics, isDead, 0
-    if (id != "ERROR" && id != "")
-        info.isDead := (id + 0)
+    m := CockpitState_SecGet(CockpitState_ParseFile(path), "Metrics", {})
+    info.isDead := CockpitState_SecGet(m, "isDead", 0) + 0
+    liveMetricsVer := CockpitState_SecGet(m, "liveMetricsVer", 0) + 0
 
     alive := Agg_IsMainScriptAlive()
     uiState := ""
-    if (g_aggOverlayPollingEnabled)
+    if (liveMetricsVer >= 1)
+        uiState := CockpitState_SecGet(m, "uiState", "")
+    else if (g_aggOverlayPollingEnabled)
         uiState := Agg_ParseOverlayStatus(Agg_ReadMainOverlayText())
     if (!alive) {
         info.status := "dead"
@@ -369,6 +394,77 @@ Agg_ReadMainIni() {
     }
     info.lastSeenEpoch := CockpitState_NowEpoch()
     return info
+}
+
+Agg_ReadGuiTextNonBlocking(guiHwnd) {
+    static bufCap := 256
+    if (!guiHwnd || !DllCall("IsWindow", "Ptr", guiHwnd))
+        return ""
+    WinGet, ctrlList, ControlListHwnd, ahk_id %guiHwnd%
+    if (ctrlList = "")
+        return ""
+    VarSetCapacity(txtBuf, bufCap * 2, 0)
+    out := ""
+    Loop, Parse, ctrlList, `n
+    {
+        ctrlHwnd := A_LoopField + 0
+        if (!ctrlHwnd)
+            continue
+        outLen := 0
+        if (!DllCall("SendMessageTimeoutW", "Ptr", ctrlHwnd, "UInt", 0x000D, "UPtr", bufCap, "Ptr", &txtBuf, "UInt", 0x0002, "UInt", 15, "UPtr*", outLen, "Ptr"))
+            continue
+        if (outLen > 0) {
+            chunk := StrGet(&txtBuf, outLen, "UTF-16")
+            if (chunk != "")
+                out .= (out != "" ? "`n" : "") . chunk
+        }
+    }
+    return out
+}
+
+Agg_BuildGuiOverlayCache() {
+    prof := Prof_Scope(A_ThisFunc)
+    cache := { byPid: {}, byOwner: {} }
+    prevHidden := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+    WinGet, guiList, List, ahk_class AutoHotkeyGUI
+    selfPid := DllCall("GetCurrentProcessId", "UInt")
+    Loop, % guiList {
+        guiHwnd := guiList%A_Index%
+        WinGet, guiPid, PID, ahk_id %guiHwnd%
+        if (guiPid = selfPid)
+            continue
+        txt := Agg_ReadGuiTextNonBlocking(guiHwnd)
+        if (txt = "")
+            continue
+        if (guiPid) {
+            pKey := guiPid + 0
+            cache.byPid[pKey] := cache.byPid.HasKey(pKey) ? (cache.byPid[pKey] . "`n" . txt) : txt
+        }
+        ownedBy := DllCall("GetWindow", "Ptr", guiHwnd, "UInt", 4, "Ptr")
+        if (ownedBy) {
+            oKey := ownedBy + 0
+            cache.byOwner[oKey] := cache.byOwner.HasKey(oKey) ? (cache.byOwner[oKey] . "`n" . txt) : txt
+        }
+    }
+    DetectHiddenWindows, %prevHidden%
+    return cache
+}
+
+Agg_LookupGuiOverlayText(cache, scriptPid, ownerHwnd) {
+    if (!IsObject(cache))
+        return ""
+    if (scriptPid) {
+        pKey := scriptPid + 0
+        if (cache.byPid.HasKey(pKey))
+            return cache.byPid[pKey]
+    }
+    if (ownerHwnd) {
+        oKey := ownerHwnd + 0
+        if (cache.byOwner.HasKey(oKey))
+            return cache.byOwner[oKey]
+    }
+    return ""
 }
 
 Agg_HeartbeatLost() {
@@ -382,6 +478,7 @@ Agg_HeartbeatLost() {
 }
 
 Agg_IsInstanceScriptAlive(N) {
+    prof := Prof_Scope(A_ThisFunc)
     prevMode := A_TitleMatchMode
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
@@ -394,6 +491,7 @@ Agg_IsInstanceScriptAlive(N) {
 }
 
 Agg_ReadInstanceOverlayText(N) {
+    prof := Prof_Scope(A_ThisFunc)
     scriptPid := Agg_GetInstanceScriptPid(N)
     ownerHwnd := Agg_GetInstanceWindowHwnd(N)
     return Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd)
@@ -446,6 +544,7 @@ Agg_ReadMainOverlayText() {
 }
 
 Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd) {
+    prof := Prof_Scope(A_ThisFunc)
     if (!scriptPid && !ownerHwnd)
         return ""
     prevHidden := A_DetectHiddenWindows
@@ -492,6 +591,7 @@ Agg_ParseOverlayStatus(rawText) {
 }
 
 Agg_ReadInstanceStatusGuiText(N) {
+    prof := Prof_Scope(A_ThisFunc)
     prevMode := A_TitleMatchMode
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
@@ -557,6 +657,7 @@ Agg_WriteState(instancesConfigured, instancesRunning, instancesStuck
     , avgRunSec, medianRunSec, p95RunSec, avgRunBins, nowEpoch, instanceData) {
 
     global g_aggState, g_aggSessionStartEpoch, g_aggSessionId
+    prof := Prof_Scope(A_ThisFunc)
 
     b := CockpitState_NewBuilder()
 
@@ -689,6 +790,7 @@ Agg_Max(a, b) {
 
 Agg_PollInstanceLogSignals(instanceNum, instState, nowEpoch := 0) {
     global g_aggIgnoreHistoricalLogs
+    prof := Prof_Scope(A_ThisFunc)
     result := { "gpFound": false, "stuckHits": 0, "restarted": false, "recovered": false
         , "lastStuckReason": "log signal" }
     logsDir := getScriptBaseFolder() . "\Logs"
