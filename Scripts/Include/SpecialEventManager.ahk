@@ -1,7 +1,7 @@
 ﻿; SpecialEventManager.ahk - Special Event Manager GUI
 
 SpecialEventMgr_Open(popupX := "", popupY := "") {
-    global se_SavedLV, se_ResetClaimsBtn, se_DeleteBtn, se_UpdateBtn, se_ResetBtn, se_CatalogFilter, se_ShowAllEvents, se_CatalogLV, se_StatusText
+    global se_SavedLV, se_ResetClaimsBtn, se_DeleteBtn, se_UpdateBtn, se_ResetBtn, se_CatalogFilter, se_CatalogLV, se_StatusText
     global se_TitleHeader, se_BadgeText, se_SubtitleText, se_PeriodText, se_MissionsLV, se_ModeText
     global se_EventName, se_ExpiryDate, se_ExpiryTime, se_ClaimPolicy
     global se_ClaimGiftBox, se_AutoWonderPick, se_AutoSendThanks, se_AutoBattle, se_AutoWishlist, se_AutoAccessories, se_MsProgressText, se_EndDateLabel, se_SaveBtn
@@ -27,10 +27,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
 
     Gui, SpecialEventMgr:Font, s9 Norm cWhite, Segoe UI
     Gui, SpecialEventMgr:Add, Text, x16 y242 w38 cD0D0D0, Filter:
-    Gui, SpecialEventMgr:Add, Edit, x56 y238 w208 h24 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhSeFilter gSpecialEventMgr_OnFilterChanged vse_CatalogFilter cWhite
-    Gui, SpecialEventMgr:Font, s8 Norm cB8B8B8, Segoe UI
-    Gui, SpecialEventMgr:Add, Checkbox, x274 y242 w146 gSpecialEventMgr_OnFilterChanged vse_ShowAllEvents, Show expired
-    Gui, SpecialEventMgr:Font, s9 Norm cWhite, Segoe UI
+    Gui, SpecialEventMgr:Add, Edit, x56 y238 w364 h24 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhSeFilter gSpecialEventMgr_OnFilterChanged vse_CatalogFilter cWhite
     Gui, SpecialEventMgr:Add, ListView, x16 y270 w404 h304 -Multi +AltSubmit -LV0x10 +0x8 -E0x200 +Border Background15171B cE8E8E8 +Hwndg_seCatalogLVHwnd gSpecialEventMgr_OnCatalogLV vse_CatalogLV, Status|Event|Ends
 
     ; === Vertical Divider ===
@@ -91,7 +88,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
     Gui, SpecialEventMgr:Font, s9 Norm cWhite, Segoe UI
     Gui, SpecialEventMgr:Add, Button, x878 y594 w86 h28 gSpecialEventMgrGuiClose BackgroundTrans, Close
 
-    SpecialEventMgr_AddInputFrame("SpecialEventMgr", 56, 238, 208, 24)
+    SpecialEventMgr_AddInputFrame("SpecialEventMgr", 56, 238, 364, 24)
     SpecialEventMgr_AddInputFrame("SpecialEventMgr", ctlX, 392, 414, 24)
     SpecialEventMgr_AddInputFrame("SpecialEventMgr", ctlX, 424, 104, 24)
     SpecialEventMgr_AddInputFrame("SpecialEventMgr", 662, 424, 78, 24)
@@ -105,7 +102,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
     SendMessage, 0x0160, 414, 0, , ahk_id %hSePolicy%
 
     SpecialEventMgr_RefreshCatalogStatus()
-    SpecialEventMgr_PopulateCatalogLV("", "", 0)
+    SpecialEventMgr_PopulateCatalogLV("", "")
     SpecialEventMgr_RefreshSavedLV()
 
     if (IsFunc("Ui_ApplyDarkTheme"))
@@ -287,9 +284,12 @@ SpecialEventMgr_RefreshCatalogStatus() {
         for _, grp in cat.sorted {
             if (SpecialEventMgr_IsExcludedCatalogGroup(grp, cat.hasMasterData))
                 continue
+            status := cat.hasMasterData ? SpecialEvent_GetCatalogStatus(grp, utcNow) : ""
+            if (cat.hasMasterData && status = "EXPIRED")
+                continue
             cnt++
             ; Non-event categories are already filtered by IsExcludedCatalogGroup.
-            if (cat.hasMasterData && SpecialEvent_GetCatalogStatus(grp, utcNow) = "ACTIVE")
+            if (cat.hasMasterData && status = "ACTIVE")
                 activeCnt++
         }
     }
@@ -321,12 +321,8 @@ SpecialEventMgr_RefreshCatalogStatus() {
     }
 }
 
-SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "", showAll := "") {
-    global g_seCatalogFiltered, g_seSelectedCatalogIdx, g_seSuppressLvEvents, se_ShowAllEvents
-    if (showAll = "") {
-        GuiControlGet, showAll, SpecialEventMgr:, se_ShowAllEvents
-    }
-    showAllBool := (showAll + 0) ? true : false
+SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "") {
+    global g_seCatalogFiltered, g_seSelectedCatalogIdx, g_seSuppressLvEvents
 
     cat := SpecialEvent_LoadMissionsLocaleCatalog()
     g_seCatalogFiltered := []
@@ -344,7 +340,7 @@ SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "", showAll
             ; Anything that survives IsExcludedCatalogGroup is treated as an event
             ; category (no hard-coded 40/80 whitelist), so new DeNA categories appear automatically.
             isForcedSel := (selectGroupId != "" && grp.id = selectGroupId)
-            if (!showAllBool && cat.hasMasterData && !isForcedSel) {
+            if (cat.hasMasterData && !isForcedSel) {
                 if (status != "ACTIVE" && status != "UPCOMING" && status != "PERMANENT")
                     continue
             }
@@ -1571,7 +1567,7 @@ return
 
 SpecialEventMgr_OnFilterChanged:
     Gui, SpecialEventMgr:Submit, NoHide
-    SpecialEventMgr_PopulateCatalogLV(se_CatalogFilter, g_seCurrentGroupId, se_ShowAllEvents)
+    SpecialEventMgr_PopulateCatalogLV(se_CatalogFilter, g_seCurrentGroupId)
     if (g_seSelectedCatalogIdx > 0 && IsObject(g_seCatalogFiltered) && g_seSelectedCatalogIdx <= g_seCatalogFiltered.Length())
         SpecialEventMgr_RenderEventDetail(g_seCatalogFiltered[g_seSelectedCatalogIdx])
 return
@@ -1698,7 +1694,7 @@ SpecialEventMgr_UpdateCatalog:
 return
 
 SpecialEventMgr_RunUpdateCatalog() {
-    global botConfig, se_CatalogFilter, se_ShowAllEvents, g_seCurrentGroupId, g_seEditingOldPath
+    global botConfig, se_CatalogFilter, g_seCurrentGroupId, g_seEditingOldPath
     global g_seSelectedCatalogIdx, g_seCatalogFiltered
 
     adbPath := ""
@@ -1782,7 +1778,7 @@ SpecialEventMgr_RunUpdateCatalog() {
     SpecialEvent_LoadMissionsLocaleCatalog(true)
     SpecialEventMgr_RefreshCatalogStatus()
     Gui, SpecialEventMgr:Submit, NoHide
-    SpecialEventMgr_PopulateCatalogLV(se_CatalogFilter, g_seCurrentGroupId, se_ShowAllEvents)
+    SpecialEventMgr_PopulateCatalogLV(se_CatalogFilter, g_seCurrentGroupId)
     if (g_seEditingOldPath = "" && g_seSelectedCatalogIdx > 0 && IsObject(g_seCatalogFiltered) && g_seSelectedCatalogIdx <= g_seCatalogFiltered.Length()) {
         SpecialEventMgr_SelectCatalogRow(g_seSelectedCatalogIdx)
     } else if (g_seSelectedCatalogIdx > 0 && IsObject(g_seCatalogFiltered) && g_seSelectedCatalogIdx <= g_seCatalogFiltered.Length()) {
