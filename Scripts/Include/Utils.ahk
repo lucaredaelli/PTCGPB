@@ -358,7 +358,14 @@ CompareIndicesByPacksDesc(packs, a, b) {
     return packsB < packsA ? -1 : (packsB > packsA ? 1 : 0)
 }
 
+Utils_BridgeReady() {
+    static fn := Func("NativeEngine_BridgeReady")
+    return (fn ? fn.Call() : false)
+}
+
 InitializeHiddenConsole() {
+    if (Utils_BridgeReady())
+        return
     previousHwnd := DllCall("GetForegroundWindow", "Ptr")
 
     if (!DllCall("GetConsoleWindow", "Ptr"))
@@ -653,8 +660,9 @@ ShellRun(prms*) {
 CmdRet(sCmd, callBackFuncObj := "", encoding := "") {
     prof := Prof_Scope(A_ThisFunc)
     static HANDLE_FLAG_INHERIT := 0x00000001, flags := HANDLE_FLAG_INHERIT
-        , STARTF_USESTDHANDLES := 0x100, CREATE_NO_WINDOW := 0x08000000
+        , STARTF_USESTDHANDLES := 0x100, CREATE_NO_WINDOW := 0x08000000, DETACHED_PROCESS := 0x00000008
 
+    creationFlags := Utils_BridgeReady() ? DETACHED_PROCESS : CREATE_NO_WINDOW
     (encoding = "" && encoding := "cp" . DllCall("GetOEMCP", "UInt"))
     DllCall("CreatePipe", "PtrP", hPipeRead, "PtrP", hPipeWrite, "Ptr", 0, "UInt", 0)
     DllCall("SetHandleInformation", "Ptr", hPipeWrite, "UInt", flags, "UInt", HANDLE_FLAG_INHERIT)
@@ -667,7 +675,7 @@ CmdRet(sCmd, callBackFuncObj := "", encoding := "") {
 
     VarSetCapacity(PROCESS_INFORMATION, A_PtrSize*2 + 4*2, 0)
 
-    if !DllCall("CreateProcess", "Ptr", 0, "Str", sCmd, "Ptr", 0, "Ptr", 0, "UInt", true, "UInt", CREATE_NO_WINDOW
+    if !DllCall("CreateProcess", "Ptr", 0, "Str", sCmd, "Ptr", 0, "Ptr", 0, "UInt", true, "UInt", creationFlags
         , "Ptr", 0, "Ptr", 0, "Ptr", &STARTUPINFO, "Ptr", &PROCESS_INFORMATION)
     {
         DllCall("CloseHandle", "Ptr", hPipeRead)
@@ -1157,9 +1165,10 @@ FastScreenCaptureEnabled() {
 ; GraphicsCaptureItem CreateForWindow (WGC on a window) needs Windows 10 1903, build 18362.
 RegionCap_WgcSupportedOS() {
     ver := StrSplit(A_OSVersion, ".")
-    if (ver[1] > 10)
-        return true
-    return (ver[1] = 10 && ver[3] >= 18362)
+    if (ver.Length() < 3 || !RegExMatch(ver[1], "^\d+$") || !RegExMatch(ver[3], "^\d+$"))
+        return false
+    major := ver[1] + 0, build := ver[3] + 0
+    return (major > 10 || (major = 10 && build >= 18362))
 }
 
 ; Loads RegionCap.dll once. "" when it is missing or can't be loaded.
@@ -1179,7 +1188,8 @@ RegionCap_LoadDll() {
 ; RegionCap.dll copies one client rectangle from MuMu's own surface.
 ; Returns "" while fast capture is off or the DLL can't be loaded; callers then use the full-window fallback.
 RegionCap_DllPath() {
-    if (!FastScreenCaptureEnabled())
+    global g_regionCapMode
+    if (!FastScreenCaptureEnabled() || g_regionCapMode = 4)
         return ""
     return RegionCap_LoadDll()
 }
@@ -1190,19 +1200,32 @@ RegionCap_DllPath() {
 ; client area and the result is compared with a PrintWindow capture of the same rectangle.
 ; Returns the chosen g_regionCapMode (0 = none works, full-window capture is used).
 RegionCap_SelfTest(hwnd) {
-    global g_regionCapMode
+    global g_regionCapMode, botConfig
     g_regionCapMode := 0
     infoFn := IsFunc("LogInfo") ? "LogInfo" : ""
     warnFn := IsFunc("LogWarn") ? "LogWarn" : ""
+    if (!hwnd) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: MuMu window not found; using full window capture")
+        return 0
+    }
+    if (IsFunc("NativeEngine_Enabled") && IsFunc("NativeEngine_InitCapture")) {
+        fnEn := "NativeEngine_Enabled"
+        if (%fnEn%()) {
+            fnInit := "NativeEngine_InitCapture"
+            if (%fnInit%(hwnd) > 0)
+                return g_regionCapMode
+            if (IsObject(botConfig) && botConfig.get("useFastScreenCapture") != "1") {
+                if (infoFn)
+                    %infoFn%("NativeEngine capture unavailable and useFastScreenCapture=0; skipping legacy RegionCap.dll")
+                return 0
+            }
+        }
+    }
     dll := RegionCap_LoadDll()
     if (!dll) {
         if (warnFn)
             %warnFn%("Fast screen capture test: RegionCap.dll missing or not loadable; using full window capture")
-        return 0
-    }
-    if (!hwnd) {
-        if (warnFn)
-            %warnFn%("Fast screen capture test: MuMu window not found; using full window capture")
         return 0
     }
 
@@ -1367,9 +1390,13 @@ RegionCap_ColorDist(c1, c2) {
 
 ; Owned GDI+ bitmap of client pixels [x1,y1]..[x2,y2] inclusive. 0 on failure.
 CaptureClientBitmap(hwnd, x1, y1, x2, y2) {
+    global g_regionCapMode
     static hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0
-    dll := RegionCap_DllPath()
-    if (!dll || !hwnd)
+    if (!hwnd)
+        return 0
+    useNative := (g_regionCapMode = 4 && IsFunc("NativeEngine_CopyRectToBuffer"))
+    dll := useNative ? "" : RegionCap_DllPath()
+    if (!useNative && !dll)
         return 0
     VarSetCapacity(rc, 16, 0)
     DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
@@ -1399,7 +1426,11 @@ CaptureClientBitmap(hwnd, x1, y1, x2, y2) {
         obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
         cw := w, ch := h
     }
-    if (!DllCall(dll . "\HC_Copy", "ptr", hwnd, "int", x1, "int", y1, "int", w, "int", h, "ptr", bits, "int", w * 4, "int"))
+    if (useNative) {
+        fnCopy := "NativeEngine_CopyRectToBuffer"
+        if (!%fnCopy%(hwnd, x1, y1, w, h, bits))
+            return 0
+    } else if (!DllCall(dll . "\HC_Copy", "ptr", hwnd, "int", x1, "int", y1, "int", w, "int", h, "ptr", bits, "int", w * 4, "int"))
         return 0
     DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "ptr", hbm, "ptr", 0, "ptr*", pBitmap:=0)
     return pBitmap
@@ -1428,6 +1459,15 @@ ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "",
         x2 := clientW - 1
     if (y2 > clientH - 1)
         y2 := clientH - 1
+    if (IsFunc("NativeEngine_ImageSearchClient") && IsFunc("NativeEngine_VisionReady")) {
+        fnReady := "NativeEngine_VisionReady"
+        if (%fnReady%()) {
+            fnSearch := "NativeEngine_ImageSearchClient"
+            vRet := %fnSearch%(pNeedle, x1, y1, x2, y2, variation, outPos, instances, hwnd)
+            if (vRet != -9999)
+                return vRet
+        }
+    }
     ; Shared full-client frame (owned by the cache, do not dispose here). Uses RegionCap.dll
     ; fast capture via from_window() with a persistent full-client DIBSection (0 GDI reallocs),
     ; falling back to PrintWindow if fast capture is off or unavailable. One capture serves the
@@ -1458,6 +1498,10 @@ ImageFrameCache_Op(op, hwnd := 0) {
     disposeFn := "Gdip_DisposeImage"
 
     if (op = "invalidate") {
+        if (IsFunc("NativeEngine_InvalidateFrame")) {
+            fnInv := "NativeEngine_InvalidateFrame"
+            %fnInv%()
+        }
         if (frame)
             %disposeFn%(frame)
         frame := 0
@@ -1620,6 +1664,15 @@ KillAllScripts() {
             Process, Exist, %mainScript%
             if (ErrorLevel)
                 Process, Close, %ErrorLevel%
+        }
+    }
+
+    Loop, 2 {
+        evName := (A_Index = 1) ? "Local\PTCGPB_RegionCap_Stop_v1" : "Local\PTCGPB_OcrBroker_Stop_v1"
+        hEv := DllCall("OpenEventA", "uint", 0x0002, "int", 0, "astr", evName, "ptr")
+        if (hEv) {
+            DllCall("SetEvent", "ptr", hEv)
+            DllCall("CloseHandle", "ptr", hEv)
         }
     }
 

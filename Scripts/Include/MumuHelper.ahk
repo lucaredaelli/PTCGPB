@@ -98,8 +98,16 @@ MuMuFindAdbPath(targetDir, preferAndroid15 := false) {
 }
 
 MuMuIsV5() {
+    static cachedDir := "", cachedRes := -1
     mumuFolder := getMuMuFolder()
-    return (mumuFolder != "" && InStr(FileExist(mumuFolder . "\nx_main"), "D"))
+    if (mumuFolder != "" && cachedDir = mumuFolder && cachedRes >= 0)
+        return (cachedRes = 1)
+    res := (mumuFolder != "" && InStr(FileExist(mumuFolder . "\nx_main"), "D")) ? 1 : 0
+    if (mumuFolder != "") {
+        cachedDir := mumuFolder
+        cachedRes := res
+    }
+    return (res = 1)
 }
 
 MuMuBias() {

@@ -215,13 +215,29 @@ BTT_HandDll() {
 }
 
 BTT_GrabFast(x, y, rw, rh) {
-    global session, g_bttScan, g_bttStride
+    global session, g_bttScan, g_bttStride, g_regionCapMode
     static hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0, announced := 0
-    dll := BTT_HandDll()
-    if (!dll || rw < 2 || rh < 2)
+    if (rw < 2 || rh < 2)
         return false
     hwnd := getMuMuHwnd(session.get("winTitle"))
     if (!hwnd)
+        return false
+    if (g_regionCapMode = 4 && IsFunc("NativeEngine_GrabFrame")) {
+        fnGrab := "NativeEngine_GrabFrame"
+        if (!%fnGrab%(hwnd, fPtr, fw, fh, fStride, true))
+            return false
+        if (x < 0 || y < 0 || x + rw > fw || y + rh > fh)
+            return false
+        if (!announced) {
+            announced := 1
+            BTT_Log("hand capture from RegionCapDaemon SHM")
+        }
+        g_bttScan := fPtr + y * fStride + x * 4
+        g_bttStride := fStride
+        return true
+    }
+    dll := BTT_HandDll()
+    if (!dll)
         return false
     if (rw != cw || rh != ch) {
         if (hdc) {
@@ -309,10 +325,17 @@ BTT_BannerUp() {
 ; ran is set to true only when both DLLs loaded and the copy succeeded, so a
 ; false ran means "not searched" and the caller must use the AHK path.
 BTT_MaskAt(name, expand, ByRef ran) {
-    global session, g_bttScan, g_bttStride
+    global session, g_bttScan, g_bttStride, g_regionCapMode
     ran := false
     n := BTT_Needles()[name]
-    dll := BTT_MaskDll()
+    useVc := (g_regionCapMode = 4 && IsFunc("NativeEngine_LoadVisionDll"))
+    dll := ""
+    if (useVc) {
+        fnVc := "NativeEngine_LoadVisionDll"
+        dll := %fnVc%()
+    }
+    if (dll = "")
+        dll := BTT_MaskDll()
     mask := BTT_MaskPacked(name)
     if (!dll || !mask.total)
         return 0
@@ -340,13 +363,15 @@ BTT_MaskAt(name, expand, ByRef ran) {
     thr := BTT_MaskThreshold(name)
     minHits := Ceil(mask.total * thr / 100.0)
     VarSetCapacity(outX, 4, 0), VarSetCapacity(outY, 4, 0), VarSetCapacity(outHits, 4, 0)
-    found := DllCall(dll . "\MM_Search"
+    searchFn := (useVc && InStr(dll, "VisionCore.dll")) ? "\VC_MaskSearch" : "\MM_Search"
+    retType := (searchFn = "\VC_MaskSearch") ? "Cdecl Int" : "Int"
+    found := DllCall(dll . searchFn
         , "Ptr", g_bttScan, "Int", g_bttStride, "Int", rw, "Int", rh
         , "Ptr", mask.GetAddress("navy"), "Int", mask.navyN
         , "Ptr", mask.GetAddress("yellow"), "Int", mask.yellowN
         , "Ptr", mask.GetAddress("other"), "Int", mask.otherN
         , "Int", mask.w, "Int", mask.h, "Int", minHits
-        , "Ptr", &outX, "Ptr", &outY, "Ptr", &outHits, "Int")
+        , "Ptr", &outX, "Ptr", &outY, "Ptr", &outHits, retType)
     if (!found)
         return 0
     x := x1 + NumGet(outX, 0, "Int"), y := y1 + NumGet(outY, 0, "Int")
@@ -529,8 +554,7 @@ BTT_WaitNeedle(name, timeoutSec) {
 BTT_DevShot() {
     global session
     f := A_Temp . "\btt_shot_" . session.get("scriptName") . ".png"
-    cmd := """" . session.get("adbPath") . """ -s " . AdbAddress() . " exec-out screencap -p > """ . f . """"
-    RunWait, %ComSpec% /c "%cmd%", , Hide
+    adbTakeScreenshot(f)
     if (!FileExist(f))
         BTT_Log("screencap failed")
     return f

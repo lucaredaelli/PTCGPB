@@ -8,6 +8,7 @@
 #Include %A_LineFile%\..\Gdip_Imagesearch.ahk
 #Include %A_LineFile%\..\MumuHelper.ahk
 #Include %A_LineFile%\..\Utils.ahk
+#Include %A_LineFile%\..\NativeEngine.ahk
 #Include %A_LineFile%\..\Logging.ahk
 #Include %A_LineFile%\..\ADB.ahk
 #Include %A_LineFile%\..\Gdip_Extra.ahk

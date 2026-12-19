@@ -32,8 +32,6 @@ pToken := Gdip_Startup()
 #Include BotAccountMenu.ahk
 #Include BotDebugTools.ahk
 
-InitializeHiddenConsole()
-
 ; Register OnExit handler to clean up ADB shell properly when script exits
 ; DISABLED - was causing Reload delays due to blocking ADB shell communication
 ; OnExit("CleanupOnExit")
@@ -70,6 +68,7 @@ session.set("scriptName", StrReplace(A_ScriptName, ".ahk"))
 AccountMetadata_CloseTempForInstance(session.get("scriptName"))
 session.set("winTitle", StrReplace(A_ScriptName, ".ahk"))
 session.set("scriptIniFile", A_ScriptDir . "\" . session.get("scriptName") . ".ini")
+InitializeHiddenConsole()
 session.set("stopToggle", false)
 session.set("friended", false)
 session.set("injectMethod", false)
@@ -236,7 +235,7 @@ Loop {
     CreateStatusMessage("Trying to create button GUI...")
 }
 
-if (botConfig.get("useFastScreenCapture") = "1") {
+if (botConfig.get("useFastScreenCapture") = "1" || (IsFunc("NativeEngine_Enabled") && Func("NativeEngine_Enabled").Call())) {
     CreateStatusMessage("Testing fast screen capture...")
     RegionCap_SelfTest(getMuMuHwnd(session.get("winTitle")))
 } else {
