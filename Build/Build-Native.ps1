@@ -25,14 +25,59 @@ $jobs = @(
     @{
         Source = 'RegionCap.cpp'
         Output = 'RegionCap.dll'
+        Kind = 'DLL'
         Flags = @('/EHsc', '/std:c++20')
+        LinkFlags = @()
         Libs = @('d3d11.lib', 'dxgi.lib', 'dwmapi.lib', 'windowsapp.lib', 'user32.lib')
     }
     @{
         Source = 'MaskMatch.c'
         Output = 'MaskMatch.dll'
+        Kind = 'DLL'
         Flags = @()
+        LinkFlags = @()
         Libs = @()
+    }
+    @{
+        Source = 'NativeBridge.c'
+        Output = 'NativeBridge.dll'
+        Kind = 'DLL'
+        Flags = @('/D_WIN32_WINNT=0x0601')
+        LinkFlags = @()
+        Libs = @()
+    }
+    @{
+        Source = 'RegionCapClient.c'
+        Output = 'RegionCapClient.dll'
+        Kind = 'DLL'
+        Flags = @('/D_WIN32_WINNT=0x0601')
+        LinkFlags = @()
+        Libs = @()
+    }
+    @{
+        Source = 'VisionCore.c'
+        Output = 'VisionCore.dll'
+        Kind = 'DLL'
+        # Do NOT pass /arch:AVX2 globally: VisionCore dispatches AVX2 at runtime.
+        Flags = @('/D_WIN32_WINNT=0x0601')
+        LinkFlags = @()
+        Libs = @()
+    }
+    @{
+        Source = 'OcrBroker.c'
+        Output = 'OcrBroker.exe'
+        Kind = 'EXE'
+        Flags = @('/D_WIN32_WINNT=0x0601')
+        LinkFlags = @('/SUBSYSTEM:WINDOWS')
+        Libs = @('shell32.lib')
+    }
+    @{
+        Source = 'RegionCapDaemon.cpp'
+        Output = 'RegionCapDaemon.exe'
+        Kind = 'EXE'
+        Flags = @('/EHsc', '/std:c++20', '/D_WIN32_WINNT=0x0601')
+        LinkFlags = @('/SUBSYSTEM:WINDOWS')
+        Libs = @('d3d11.lib', 'dxgi.lib', 'user32.lib')
     }
 )
 
@@ -50,13 +95,23 @@ foreach ($job in $jobs) {
     try {
         $object = Join-Path $work 'obj.obj'
         $output = Join-Path $work $job.Output
-        $command = "cl /nologo /MT /O2 /W3 /LD"
+        $command = "cl /nologo /MT /O2 /W3"
+        if ($job.Kind -eq 'DLL') {
+            $command += ' /LD'
+        }
         if ($job.Flags.Count -gt 0) {
             $command += ' ' + ($job.Flags -join ' ')
         }
         $command += " `"$source`" /Fo`"$object`" /Fe`"$output`""
+        $linkArgs = @()
+        if ($job.LinkFlags.Count -gt 0) {
+            $linkArgs += $job.LinkFlags
+        }
         if ($job.Libs.Count -gt 0) {
-            $command += ' /link ' + ($job.Libs -join ' ')
+            $linkArgs += $job.Libs
+        }
+        if ($linkArgs.Count -gt 0) {
+            $command += ' /link ' + ($linkArgs -join ' ')
         }
         & $cmdExe /d /s /c "`"$vcvars`" >nul && $command"
         if ($LASTEXITCODE -ne 0) {

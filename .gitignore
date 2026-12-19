@@ -73,9 +73,14 @@ Accounts3
 /Helper/carddb.exe
 /Helper/cardimage.exe
 
-# CI-built native DLLs. Sources live in Scripts/Native.
+# CI-built native binaries. Sources live in Scripts/Native.
 /Scripts/Include/RegionCap.dll
 /Scripts/Include/MaskMatch.dll
+/Scripts/Include/NativeBridge.dll
+/Scripts/Include/RegionCapClient.dll
+/Scripts/Include/VisionCore.dll
+/Scripts/Include/OcrBroker.exe
+/Scripts/Include/RegionCapDaemon.exe
 
 # Required pipeline input despite the global *.txt rule
 !/Build/package-include.txt
