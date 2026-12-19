@@ -125,6 +125,7 @@ global frWindowCount := 0
 
 FriendRequestRateLimit_Gate() {
     global frWindowStart, frWindowCount, session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (frWindowStart && (A_TickCount - frWindowStart) >= 60000) {
         frWindowStart := 0
@@ -266,6 +267,7 @@ AddFriends(renew := false, getFC := false) {
         session.get("friendIDs")[j] := temp . ""
     }
     friendIDIdx := 1
+    inputAlreadyCleared := false
     while(friendIDIdx <= session.get("friendIDs").maxIndex()){
         value := session.get("friendIDs")[friendIDIdx]
 
@@ -280,17 +282,38 @@ AddFriends(renew := false, getFC := false) {
         Loop {
             isContinue := false
             isSendReqeest := false
-            if(!SubmitFriendIDSearch(value, friendIDIdx, n)) {
+            if(!SubmitFriendIDSearch(value, friendIDIdx, n, inputAlreadyCleared)) {
+                inputAlreadyCleared := false
                 skipCurrentID := true
                 break
             }
-            Delay(1)
+            inputAlreadyCleared := false
+            resWaitStart := A_TickCount
+            Loop {
+                if (FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, , 80, true)
+                    || FindOrLoseImage("Friend_WithdrawButton", 0, , , true)
+                    || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, , , true)
+                    || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, , , true)
+                    || FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, , , true)
+                    || FindOrLoseImage("Friend_CannotFriendRequest", 0, , , true)
+                    || FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true)
+                    || FindOrLoseImage("Common_Error", 0, , , true))
+                    break
+                if (FindOrLoseImage("Friend_InputFormBlank", 0, , , true))
+                    break
+                if ((A_TickCount - resWaitStart) >= 1500)
+                    break
+                Sleep, 60
+            }
             if(FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, failSafeTime, 80)) {
+                gateStart := A_TickCount
                 FriendRequestRateLimit_Gate()
+                if ((A_TickCount - gateStart) < 150)
+                    Sleep, 150
                 adbClick_wbb(243, 258)
                 FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted")
-                Delay(1)
+                Delay(0.2)
                 gosub, WaitAfterFriendRequestSend
                 break
             }
@@ -300,7 +323,10 @@ AddFriends(renew := false, getFC := false) {
             }
             else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime)) {
                 LogToFile("Friend details request button detected during AddFriends | index=" . friendIDIdx)
+                gateStart := A_TickCount
                 FriendRequestRateLimit_Gate()
+                if ((A_TickCount - gateStart) < 150)
+                    Sleep, 150
                 adbClick_wbb(143, 407)
                 FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted from details")
@@ -328,7 +354,6 @@ AddFriends(renew := false, getFC := false) {
                         && FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime, , true)
                         && !FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime, , true)) {
                         adbClick_wbb(143, 407)
-                        FriendRequestRateLimit_Record()
                         MarkFriendCleanupPending("Friend request resubmitted from details")
                         isSendReqeest := true
                     }
@@ -400,11 +425,15 @@ AddFriends(renew := false, getFC := false) {
         if(friendIDIdx != session.get("friendIDs").maxIndex()) {
             if(interceptErrorCheck("ADD")) {
                 isContinue := true
+                inputAlreadyCleared := false
                 continue
             }
             if (!FindFriendIDInputAndClick(1000, "next ID " . (friendIDIdx + 1) . "/" . n))
                 break
-            EraseInput(friendIDIdx, n)
+            EraseInput(friendIDIdx, n, true)
+            inputAlreadyCleared := (FindOrLoseImage("Friend_InputFormBlank", 0, 0, , true)
+                && !FindOrLoseImage("Friend_WithdrawButton", 0, 0, , true)
+                && !FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, 0, , true)) ? true : false
         }
         friendIDIdx += 1
     }
@@ -501,7 +530,7 @@ AddFriends(renew := false, getFC := false) {
     interceptProc := true
     waitSendResult := A_TickCount
     Loop{
-        Delay(0.25)
+        Sleep, 100
         if(interceptErrorCheck("ADD")){
             isContinue := true
             break
@@ -524,7 +553,6 @@ AddFriends(renew := false, getFC := false) {
             && !FindOrLoseImage("Friend_WithdrawButton", 0, failSafeTime, , true)
             && !FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, failSafeTime, , true)) {
             adbClick_wbb(243, 258)
-            FriendRequestRateLimit_Record()
             MarkFriendCleanupPending("Friend request resubmitted")
             isSendReqeest := true
         }
@@ -632,9 +660,9 @@ RemoveFriends() {
     }
 
     GoToFriendsList(false, false)
-    Delay(2)
+    Delay(0.35)
     FindImageAndClick("Friend_FriendRequestsSubMenu", 167, 467, , 10)
-    Delay(2)
+    Delay(0.4)
     adbClick(167, 472) ; extra click since failing to get into requests sometimes
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
@@ -650,11 +678,33 @@ RemoveFriends() {
             break
         }
         adbClick(205, 510)
-        Delay(1)
-        if (FindOrLoseImage("Friend_RemoveConfirmButtonInFriendDetails", 0))
-            adbClick(210, 372)
-
-        Delay(1)
+        clearPollStart := A_TickCount
+        confirmClicked := false
+        Loop {
+            if (FindOrLoseImage("Friend_RemoveConfirmButtonInFriendDetails", 0, , , true)) {
+                adbClick(210, 372)
+                confirmClicked := true
+                break
+            }
+            if (FindOrLoseImage("Friend_ActivatedClearAllButton", 0, , , true)
+                || FindOrLoseImage("Friend_DisabledDenyAllRequestButtonInApproveSubmenu", 0, , , true))
+                break
+            if ((A_TickCount - clearPollStart) >= 800)
+                break
+            Sleep, 100
+        }
+        if (confirmClicked) {
+            postClearStart := A_TickCount
+            Loop {
+                if (FindOrLoseImage("Friend_ActivatedClearAllButton", 0, , , true)
+                    || FindOrLoseImage("Friend_DisabledDenyAllRequestButtonInApproveSubmenu", 0, , , true)
+                    || FindOrLoseImage("Common_Error", 0, , , true))
+                    break
+                if ((A_TickCount - postClearStart) >= 600)
+                    break
+                Sleep, 100
+            }
+        }
 
         isErrorOccurred := interceptErrorCheck("CLEARALL")
         if(isErrorOccurred)
@@ -682,20 +732,34 @@ RemoveFriends() {
                 continue
 
             adbClick(58, 190)
-            Delay(1)
-            if(FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime)){
-                accepted := true
-                break
-            }
-            else if(FindOrLoseImage("Friend_FriendListSubmenu", 0, failSafeTime, 10)) {
-                if(FindOrLoseImage("Friend_FriendListEmpty", 0, failSafeTime, 10)) {
-                    finished := true
+            clickTick := A_TickCount
+            loopDone := false
+            Loop {
+                Sleep, 70
+                if(FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime)){
+                    accepted := true
+                    loopDone := true
                     break
                 }
+                else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime)) {
+                    loopDone := true
+                    break
+                }
+                else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, failSafeTime)) {
+                    loopDone := true
+                    break
+                }
+                if ((A_TickCount - clickTick) >= 210 && FindOrLoseImage("Friend_FriendListSubmenu", 0, failSafeTime, 10)) {
+                    if(FindOrLoseImage("Friend_FriendListEmpty", 0, failSafeTime, 10)) {
+                        finished := true
+                        loopDone := true
+                        break
+                    }
+                }
+                if ((A_TickCount - clickTick) >= 900)
+                    break
             }
-            else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime))
-                break
-            else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, failSafeTime))
+            if (loopDone)
                 break
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             CreateStatusMessage("Waiting for Accepted2`n(" . failSafeTime . "/45 seconds)")
@@ -715,15 +779,28 @@ RemoveFriends() {
                     continue
 
                 adbClick(200, 372)
-                Delay(0.5)
-                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0))
-                    break
-                if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0))
-                    break
-                else if(interceptErrorCheck("REMOVE")){
-                    isContinue := true
-                    break
+                remStart := A_TickCount
+                remDone := false
+                Loop {
+                    Sleep, 70
+                    if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0)) {
+                        remDone := true
+                        break
+                    }
+                    if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0)) {
+                        remDone := true
+                        break
+                    }
+                    else if(interceptErrorCheck("REMOVE")){
+                        isContinue := true
+                        remDone := true
+                        break
+                    }
+                    if ((A_TickCount - remStart) >= 650)
+                        break
                 }
+                if (remDone)
+                    break
             }
             interceptProc := false
             if(isContinue)
@@ -740,7 +817,7 @@ RemoveFriends() {
             pollStart := A_TickCount
             backDone := false
             Loop {
-                Sleep, 150
+                Sleep, 70
                 if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
                     Sleep, 1000
                     adbClick(38, 460)
@@ -924,6 +1001,17 @@ IsFriendProfileDetailsOpen() {
         || FindOrLoseImage("Profile_TrophyStandIconInProfile", 0, , , true)
 }
 
+WaitFriendSearchRecoveryPoll(maxMs := 750) {
+    startTick := A_TickCount
+    Loop {
+        if (IsFriendSearchInputReady() || IsFriendSearchDialogOpen())
+            return true
+        if ((A_TickCount - startTick) >= maxMs)
+            return false
+        Sleep, 70
+    }
+}
+
 RecoverWrongScreenBeforeFriendIDInput(context := "") {
     ctx := (context != "") ? " | " . context : ""
 
@@ -932,9 +1020,9 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
 
     if (FindOrLoseImage("Friend_AddButtonInFriendList", 0, , , true)
         && !IsFriendSearchDialogOpen()) {
-        LogInfo("FriendAdd recovery: on friend list, opening search" . ctx)
+        LogDebug("FriendAdd recovery: on friend list, opening search" . ctx)
         adbClick_wbb(240, 120)
-        Delay(1)
+        WaitFriendSearchRecoveryPoll(750)
         return true
     }
 
@@ -942,17 +1030,18 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
         return false
 
     if (IsFriendProfileDetailsOpen())
-        LogInfo("FriendAdd recovery: friend profile detected, pressing back" . ctx)
+        LogDebug("FriendAdd recovery: friend profile detected, pressing back" . ctx)
     else
-        LogInfo("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
+        LogDebug("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
 
     adbClick_wbb(143, 507)
-    Delay(0.75)
+    WaitFriendSearchRecoveryPoll(750)
     return true
 }
 
 FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
     global botConfig, session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (sleepTimeMs = "")
         sleepTimeMs := botConfig.get("Delay")
@@ -969,9 +1058,9 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
 
         if (IsFriendSearchInputReady()) {
             if (wasRecovered)
-                LogInfo("FriendAdd recovery: OK2 visible again after leaving profile/list" . ctx)
+                LogDebug("FriendAdd recovery: OK2 visible again after leaving profile/list" . ctx)
             adbClick_wbb(138, 265)
-            Delay(0.25)
+            Delay(0.2)
             return true
         }
 
@@ -981,9 +1070,9 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
                 focusTime := A_TickCount
             }
         } else if (!navTime || (A_TickCount - navTime) >= sleepTimeMs) {
-            LogInfo("FriendAdd recovery: still off search dialog, pressing back again" . ctx)
+            LogDebug("FriendAdd recovery: still off search dialog, pressing back again" . ctx)
             adbClick_wbb(143, 507)
-            Delay(0.75)
+            WaitFriendSearchRecoveryPoll(750)
             navTime := A_TickCount
             wasRecovered := true
         }
@@ -1005,26 +1094,42 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
 ;-------------------------------------------------------------------------------
 ; EraseInput - Clear friend code input field
 ;-------------------------------------------------------------------------------
-SubmitFriendIDSearch(value, num := 0, total := 0) {
+SubmitFriendIDSearch(value, num := 0, total := 0, alreadyCleared := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     Loop, 3 {
         if(num)
             CreateStatusMessage("Entering friend ID " . num . "/" . total . " (" . A_Index . "/3)",,,, false)
 
-        FindFriendIDInputAndClick(1000, "submit index=" . num)
-        adbInputEvent("123") ; KEYCODE_MOVE_END
-        adbInputEvent("59 122 67") ; Shift + Home + Backspace
-        Delay(0.25)
-        adbInput(value)
-        Delay(1)
+        if (A_Index = 1 && alreadyCleared && IsFriendSearchInputReady()) {
+            adbInput(value)
+            Delay(0.28)
+        } else {
+            FindFriendIDInputAndClick(1000, "submit index=" . num)
+            adbInputEvent("123") ; KEYCODE_MOVE_END
+            adbInputEvent("59 122 67") ; Shift + Home + Backspace
+            Delay(0.25)
+            adbInput(value)
+            Delay(0.35)
+        }
+        hadStaleWithdraw := FindOrLoseImage("Friend_WithdrawButton", 0, , , true) ? true : false
+        hadStaleAccepted := FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true) ? true : false
+        sawClear := (!hadStaleWithdraw && !hadStaleAccepted)
         adbClick_wbb(187, 365)
 
         submitStart := A_TickCount
         Loop {
+            elapsedSubmit := A_TickCount - submitStart
+            if (!sawClear
+                && !FindOrLoseImage("Friend_WithdrawButton", 0, , , true)
+                && !FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true))
+                sawClear := true
+            allowStale := (sawClear || elapsedSubmit >= 1200)
+
             if(FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, , 80, true)
-                || FindOrLoseImage("Friend_WithdrawButton", 0, , , true)
-                || FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true)
+                || (allowStale && FindOrLoseImage("Friend_WithdrawButton", 0, , , true))
+                || (allowStale && FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true))
                 || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, , , true)
                 || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, , , true)
                 || FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, , , true)
@@ -1032,24 +1137,26 @@ SubmitFriendIDSearch(value, num := 0, total := 0) {
                 || FindOrLoseImage("Common_Error", 0, , , true))
                 return true
 
-            if(!FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, , , true))
+            if((sawClear || elapsedSubmit >= 600)
+                && !FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, , , true))
                 return true
 
-            if((A_TickCount - submitStart) > 2000)
+            if(elapsedSubmit > 2000)
                 break
 
-            Delay(0.25)
+            Sleep, 80
         }
 
+        allowStalePost := (sawClear || (A_TickCount - submitStart) >= 1200)
         if(FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, , 80, true)
-            || FindOrLoseImage("Friend_WithdrawButton", 0, , , true)
-            || FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true)
+            || (allowStalePost && FindOrLoseImage("Friend_WithdrawButton", 0, , , true))
+            || (allowStalePost && FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, , , true))
             || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, , , true)
             || FindOrLoseImage("Friend_ReqeustButtonInFriendDetails2", 0, , , true)
             || FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, , , true)
             || FindOrLoseImage("Friend_CannotFriendRequest", 0, , , true)
             || FindOrLoseImage("Common_Error", 0, , , true)
-            || !FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, , , true))
+            || ((sawClear || (A_TickCount - submitStart) >= 600) && !FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, , , true)))
             return true
 
         LogToFile("Friend ID input did not submit; retrying | index=" . num . " | try=" . A_Index)
@@ -1061,8 +1168,9 @@ SubmitFriendIDSearch(value, num := 0, total := 0) {
     return false
 }
 
-EraseInput(num := 0, total := 0) {
+EraseInput(num := 0, total := 0, alreadyFocused := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if(num)
         CreateStatusMessage("Removing friend ID " . num . "/" . total,,,, false)
@@ -1078,8 +1186,14 @@ EraseInput(num := 0, total := 0) {
             Delay(0.25)
             adbInputEvent("123") ; KEYCODE_MOVE_END
             adbInputEvent("59 122 67") ; Shift + Home + Backspace
-            if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true))
-                return true
+            eraseWaitStart := A_TickCount
+            Loop {
+                if (FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true))
+                    return true
+                if ((A_TickCount - eraseWaitStart) >= 350)
+                    break
+                Sleep, 45
+            }
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             if(failSafeTime > 10)
                 break
@@ -1097,10 +1211,22 @@ EraseInput(num := 0, total := 0) {
             return true
         }
 
-        FindFriendIDInputAndClick("", "erase index=" . num)
+        if (!(A_Index = 1 && alreadyFocused && IsFriendSearchInputReady()))
+            FindFriendIDInputAndClick("", "erase index=" . num)
         adbInputEvent("123") ; KEYCODE_MOVE_END
         adbInputEvent("59 122 67") ; Press Shift + Home + Backspace
-        if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime))
+        eraseWaitStart := A_TickCount
+        cleared := false
+        Loop {
+            if (FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true)) {
+                cleared := true
+                break
+            }
+            if ((A_TickCount - eraseWaitStart) >= 450)
+                break
+            Sleep, 45
+        }
+        if (cleared)
             break
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if(failSafeTime > 10) {
@@ -1154,6 +1280,7 @@ ShouldSkipGenericButtonInSocialWait() {
 }
 
 DismissFriendFlowBlockingPopup(context := "") {
+    prof := Prof_Scope(A_ThisFunc)
     if (!FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true))
         return false
 
@@ -1189,6 +1316,7 @@ IsMyCardTabActiveOnHub(failSafeTime := 0) {
 
 GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0

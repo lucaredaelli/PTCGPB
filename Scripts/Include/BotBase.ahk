@@ -717,10 +717,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         ; special pack
 
         if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("claimSpecialPack") && AccountEligibility_CanPullSpecialPack()) {
-            if(FindOrLoseImage("Pack_NewHG", 1, 0) && FindOrLoseImage("Pack_PackPointButton", 1, 0)) {
-                GoToMain()
-                adbClick_wbb(138, 230)
-            }
+            EnsurePackScreenForSpecialPack()
             SelectPack("HGSpecial")
             if(session.get("OpenSpecialPack")) {
                 PackOpening()
@@ -854,10 +851,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         ; claim special pack
         if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("claimSpecialPack")  && !session.get("OpenedSpecialPack") && (!IsObject(accountMeta) || AccountEligibility_SpecialPackAvailable(accountMeta))) {
-            if(FindOrLoseImage("Pack_NewHG", 1, 0) && FindOrLoseImage("Pack_PackPointButton", 1, 0)) {
-                GoToMain()
-                adbClick_wbb(138, 230)
-            }
+            EnsurePackScreenForSpecialPack()
             SelectPack("HGSpecial")
             if(session.get("OpenSpecialPack")) {
                 PackOpening()
@@ -1845,8 +1839,49 @@ GetNeedle(Path) {
     }
 }
 
+EnsurePackScreenForSpecialPack() {
+    pollStart := A_TickCount
+    onHome := false
+    Loop {
+        if (FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, 0, , true)
+            || FindOrLoseImage("Pack_PackPointButton", 0, 0, , true)
+            || FindOrLoseImage("Pack_NewHG", 0, 0, , true)
+            || FindOrLoseImage("Pack_ScrollInSelectExpansion", 0, 0, , true))
+            return true
+        if (FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)
+            || FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)) {
+            onHome := true
+            break
+        }
+        if ((A_TickCount - pollStart) >= 2000)
+            break
+        Sleep, 75
+    }
+    if (!onHome) {
+        GoToMain()
+        Sleep, 250
+    }
+    enterStart := A_TickCount
+    lastTap := 0
+    Loop {
+        if (FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, 0, , true)
+            || FindOrLoseImage("Pack_NewHG", 0, 0, , true)
+            || FindOrLoseImage("Pack_PackPointButton", 0, 0, , true)
+            || FindOrLoseImage("Pack_ScrollInSelectExpansion", 0, 0, , true))
+            return true
+        if (!lastTap || (A_TickCount - lastTap) >= 1000) {
+            adbClick_wbb(138, 230)
+            lastTap := A_TickCount
+        }
+        if ((A_TickCount - enterStart) >= 15000)
+            return false
+        Sleep, 100
+    }
+}
+
 GoToMain() {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
@@ -1860,6 +1895,13 @@ GoToMain() {
             failSafeTime := 0
             continue
         }
+
+        if (FindOrLoseImage("Common_ShopButtonInMain", 0, 0)
+            && FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)
+            && !FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true)
+            && !FindOrLoseImage("Common_PopupXButtonInMain", 0, 0, , true)
+            && !FindOrLoseImage("TradeUnlocked", 0, 0, , true))
+            break
 
         ; 1.7.0: tutorials during GoToMain always force an app restart onto Welcome.
         ; ESC on Welcome opens quit confirmation — Cancel (if needed) + Tap to Start.
@@ -1915,7 +1957,15 @@ GoToMain() {
             Delay(1)
         }
 
-        DelayH(600)
+        waitStart := A_TickCount
+        pollStep := FastScreenCaptureEnabled() ? 80 : 150
+        Sleep, 120
+        while ((A_TickCount - waitStart) < 600) {
+            if ((FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true) && FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true))
+                || FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true))
+                break
+            Sleep, %pollStep%
+        }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Moving to Main`n(" . failSafeTime . "/45 seconds)")
     }
