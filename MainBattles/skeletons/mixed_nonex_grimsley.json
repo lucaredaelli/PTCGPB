@@ -1,0 +1,77 @@
+{
+  "name": "Mixed Non-ex (Grimsley)",
+  "hexFile": "mixed_nonex_grimsley.hex",
+  "pointsScored": 3,
+  "zeroPointsConceded": false,
+  "maxSingleHitDamage": 0,
+  "winWithinTurn": 16,
+  "koCount": 3,
+  "koAttackTypes": [
+    6,
+    8
+  ],
+  "p1Cards": [
+    "PK_10_023670_00",
+    "PK_10_023670_00",
+    "PK_10_023680_00",
+    "PK_10_023680_00",
+    "PK_10_005530_00",
+    "PK_10_021640_00",
+    "PK_10_023690_00",
+    "PK_10_023690_00",
+    "PK_10_023700_00",
+    "PK_10_023700_00",
+    "TR_90_000030_00",
+    "TR_90_000030_00",
+    "TR_10_000610_00",
+    "TR_90_000040_00",
+    "TR_90_000040_00",
+    "TR_10_000320_00",
+    "TR_10_001740_00",
+    "TR_10_001740_00",
+    "TR_10_001840_00",
+    "TR_10_001840_00"
+  ],
+  "referencedP1Slots": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    12,
+    13,
+    14,
+    18,
+    20
+  ],
+  "untouchedP1Slots": [
+    11,
+    15,
+    16,
+    17,
+    19
+  ],
+  "attacksUsed": [
+    "PK_005530_ATK_01",
+    "PK_023680_ATK_01",
+    "PK_023700_ATK_01"
+  ],
+  "fixedHasEx": false,
+  "fixedHasMega": false,
+  "fixedHasStadium": false,
+  "fixedHasTrainer": true,
+  "fixedMaxPokeRarity": 200,
+  "fixedPokeTypes": [
+    6,
+    8,
+    9
+  ],
+  "actionCount": 71,
+  "priority": 10,
+  "autoAnalyzed": true
+}

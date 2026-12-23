@@ -1,0 +1,73 @@
+{
+  "name": "Fighting (Rhydon)",
+  "hexFile": "mono_fighting_rhydon.hex",
+  "pointsScored": 3,
+  "zeroPointsConceded": true,
+  "maxSingleHitDamage": 0,
+  "winWithinTurn": 10,
+  "koCount": 3,
+  "koAttackTypes": [
+    7
+  ],
+  "p1Cards": [
+    "PK_10_022910_00",
+    "PK_10_022910_00",
+    "PK_10_018080_00",
+    "PK_10_021770_00",
+    "PK_10_021770_00",
+    "PK_10_018110_01",
+    "PK_10_020910_00",
+    "PK_10_020910_00",
+    "PK_10_022930_00",
+    "PK_10_022930_00",
+    "PK_10_022830_00",
+    "PK_10_022830_00",
+    "PK_10_022800_00",
+    "PK_10_022800_00",
+    "PK_10_022860_00",
+    "PK_10_022860_00",
+    "PK_10_022460_00",
+    "PK_10_022460_00",
+    "PK_10_022470_00",
+    "PK_10_022470_00"
+  ],
+  "referencedP1Slots": [
+    18,
+    20
+  ],
+  "untouchedP1Slots": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    19
+  ],
+  "attacksUsed": [
+    "PK_022460_ATK_01",
+    "PK_022470_ATK_01"
+  ],
+  "fixedHasEx": false,
+  "fixedHasMega": false,
+  "fixedHasStadium": false,
+  "fixedHasTrainer": false,
+  "fixedMaxPokeRarity": 100,
+  "fixedPokeTypes": [
+    7
+  ],
+  "actionCount": 38,
+  "priority": 50,
+  "autoAnalyzed": true
+}

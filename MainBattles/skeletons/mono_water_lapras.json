@@ -1,0 +1,72 @@
+{
+  "name": "Water (Lapras)",
+  "hexFile": "mono_water_lapras.hex",
+  "pointsScored": 2,
+  "zeroPointsConceded": true,
+  "maxSingleHitDamage": 0,
+  "winWithinTurn": 23,
+  "koCount": 2,
+  "koAttackTypes": [
+    4
+  ],
+  "p1Cards": [
+    "PK_10_022910_00",
+    "PK_10_022910_00",
+    "PK_10_018080_00",
+    "PK_10_021770_00",
+    "PK_10_021770_00",
+    "PK_10_018110_01",
+    "PK_10_020910_00",
+    "PK_10_020910_00",
+    "PK_10_022140_00",
+    "PK_10_022140_00",
+    "PK_10_022930_00",
+    "PK_10_022930_00",
+    "PK_10_022830_00",
+    "PK_10_022830_00",
+    "PK_10_022800_00",
+    "PK_10_022800_00",
+    "PK_10_022860_00",
+    "PK_10_022860_00",
+    "PK_10_022870_00",
+    "PK_10_022870_00"
+  ],
+  "referencedP1Slots": [
+    9
+  ],
+  "untouchedP1Slots": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "attacksUsed": [
+    "PK_022140_ATK_01"
+  ],
+  "fixedHasEx": false,
+  "fixedHasMega": false,
+  "fixedHasStadium": false,
+  "fixedHasTrainer": false,
+  "fixedMaxPokeRarity": 200,
+  "fixedPokeTypes": [
+    4
+  ],
+  "actionCount": 73,
+  "priority": 50,
+  "autoAnalyzed": true
+}
