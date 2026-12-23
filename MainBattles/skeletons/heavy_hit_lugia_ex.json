@@ -1,0 +1,75 @@
+{
+  "name": "Lugia ex (200 Dmg)",
+  "hexFile": "heavy_hit_lugia_ex.hex",
+  "pointsScored": 3,
+  "zeroPointsConceded": true,
+  "maxSingleHitDamage": 200,
+  "winWithinTurn": 11,
+  "koCount": 3,
+  "koAttackTypes": [
+    1,
+    4
+  ],
+  "p1Cards": [
+    "PK_10_011620_00",
+    "PK_10_023840_00",
+    "PK_10_023840_00",
+    "PK_10_023310_00",
+    "PK_10_023310_00",
+    "TR_90_000030_00",
+    "TR_90_000030_00",
+    "TR_10_001810_00",
+    "TR_10_001810_00",
+    "TR_10_001700_00",
+    "TR_10_001700_00",
+    "TR_90_000040_00",
+    "TR_90_000040_00",
+    "TR_10_000230_00",
+    "TR_10_000320_00",
+    "TR_10_000440_00",
+    "TR_10_000530_00",
+    "TR_10_000990_00",
+    "TR_10_001740_00",
+    "TR_10_001580_00"
+  ],
+  "referencedP1Slots": [
+    1,
+    2,
+    4,
+    5,
+    6,
+    8,
+    10,
+    11,
+    12,
+    13,
+    14,
+    18
+  ],
+  "untouchedP1Slots": [
+    3,
+    7,
+    9,
+    15,
+    16,
+    17,
+    19,
+    20
+  ],
+  "attacksUsed": [
+    "PK_023310_ATK_01",
+    "PK_023840_ATK_02"
+  ],
+  "fixedHasEx": true,
+  "fixedHasMega": false,
+  "fixedHasStadium": false,
+  "fixedHasTrainer": true,
+  "fixedMaxPokeRarity": 400,
+  "fixedPokeTypes": [
+    1,
+    4
+  ],
+  "actionCount": 52,
+  "priority": 1,
+  "autoAnalyzed": true
+}

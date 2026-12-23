@@ -1,0 +1,72 @@
+{
+  "name": "Grass (Genesect)",
+  "hexFile": "mono_grass_genesect.hex",
+  "pointsScored": 3,
+  "zeroPointsConceded": true,
+  "maxSingleHitDamage": 0,
+  "winWithinTurn": 16,
+  "koCount": 3,
+  "koAttackTypes": [
+    2
+  ],
+  "p1Cards": [
+    "PK_10_022910_00",
+    "PK_10_022910_00",
+    "PK_10_018080_00",
+    "PK_10_021900_00",
+    "PK_10_021900_00",
+    "PK_10_021770_00",
+    "PK_10_021770_00",
+    "PK_10_018110_01",
+    "PK_10_020910_00",
+    "PK_10_020910_00",
+    "PK_10_022930_00",
+    "PK_10_022930_00",
+    "PK_10_022830_00",
+    "PK_10_022830_00",
+    "PK_10_022800_00",
+    "PK_10_022800_00",
+    "PK_10_022860_00",
+    "PK_10_022860_00",
+    "PK_10_022870_00",
+    "PK_10_022870_00"
+  ],
+  "referencedP1Slots": [
+    4,
+    5
+  ],
+  "untouchedP1Slots": [
+    1,
+    2,
+    3,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "attacksUsed": [
+    "PK_021900_ATK_01"
+  ],
+  "fixedHasEx": false,
+  "fixedHasMega": false,
+  "fixedHasStadium": false,
+  "fixedHasTrainer": false,
+  "fixedMaxPokeRarity": 200,
+  "fixedPokeTypes": [
+    2
+  ],
+  "actionCount": 49,
+  "priority": 50,
+  "autoAnalyzed": true
+}
