@@ -22,14 +22,11 @@ SendMode Input
 #Include Config.ahk
 #Include Session.ahk
 #Include Data.ahk
-#Include ExtraConfig.ahk
 #Include Profiler.ahk
 #Include Gdip_All.ahk
 #Include Gdip_Imagesearch.ahk
 #Include ADB.ahk
 #Include Logging.ahk
-#Include ChooseColors.ahk
-#Include DropDownColor.ahk
 #Include SpecialEvent.ahk
 #Include MumuHelper.ahk
 #Include Utils.ahk
@@ -2173,6 +2170,8 @@ ShowToolsAndSystemSettings:
     yPos2 += 27
     Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunXMLManagerTool BackgroundTrans, XML Account Manager
     yPos2 += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunExtractAccountTool BackgroundTrans, Extract Account
+    yPos2 += 27
     Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gShowVersionManager BackgroundTrans, Version Manager
     yPos2 += 27
     Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunInstanceManager BackgroundTrans, Instance Manager
@@ -3403,6 +3402,12 @@ RunXMLManagerTool:
     RunWait, "%A_AhkPath%" "%Tool%"
 Return
 
+RunExtractAccountTool:
+    LogUserAction("Open Extract Account tool")
+    Tool := A_ScriptDir . "\Accounts\_ExtractAccount.ahk"
+    Run, "%A_AhkPath%" "%Tool%"
+Return
+
 InjectReqDlgOK:
     Gui, InjectReqDlg:Submit, NoHide
     botConfig.set("claimDailyMission", ui_irDaily, "ToolsAndSystem")
@@ -3763,7 +3768,10 @@ SaveAllSettings() {
     botConfig.saveConfigToSettings("ALL")
 
     if (botConfig.get("debugMode")) {
-        FileAppend, % A_Now . " - Settings saved. DeleteMethod: " . botConfig.get("deleteMethod") . "`n", %A_ScriptDir%\debug_settings.log
+        logDir := A_ScriptDir . "\Logs"
+        if (!FileExist(logDir))
+            FileCreateDir, %logDir%
+        FileAppend, % A_Now . " - Settings saved. DeleteMethod: " . botConfig.get("deleteMethod") . "`n", %logDir%\debug_settings.log
     }
 
     return true
@@ -3771,20 +3779,33 @@ SaveAllSettings() {
 
 ; =================== Logic - Reset account lists ===================
 ResetAccountLists() {
-    resetListsPath := A_ScriptDir . "\Scripts\Include\ResetLists.ahk"
-
-    if (FileExist(resetListsPath)) {
-        Run, "%A_AhkPath%" "%resetListsPath%",, Hide UseErrorLevel
-        Sleep, 50
-        LogInfo("Account lists reset via ResetLists.ahk. New lists will be generated on next injection.")
-        CreateStatusMessage("Account lists reset. New lists will use current method settings.",,,, false)
-    } else {
-        LogError("ResetLists.ahk not found at: " . resetListsPath)
-
-        if (botConfig.get("debugMode")) {
-            MsgBox, 0x40000, Reset list issue, ResetLists.ahk not found at:`n%resetListsPath%
+    savedRoot := A_ScriptDir . "\Accounts\Saved"
+    logDir := A_ScriptDir . "\Logs"
+    if (!FileExist(logDir))
+        FileCreateDir, %logDir%
+    logPath := logDir . "\log_resetlist.txt"
+    targets := ["list.txt", "list_current.txt", "list_last_generated.txt", "list_method.txt"]
+    deletedCount := 0
+    if (FileExist(savedRoot)) {
+        Loop, Files, %savedRoot%\*, D
+        {
+            instDir := A_LoopFileFullPath
+            for _, fname in targets {
+                fpath := instDir . "\" . fname
+                if (FileExist(fpath)) {
+                    try {
+                        FileDelete, %fpath%
+                        deletedCount++
+                    } catch e {
+                        FileAppend, % A_Now . " - Failed to delete " . fpath . ": " . e.Message . "`n", %logPath%
+                    }
+                }
+            }
         }
     }
+    FileAppend, % A_Now . " - Account lists reset (" . deletedCount . " file(s) deleted).`n", %logPath%
+    LogInfo("Account lists reset (" . deletedCount . " file(s) deleted). New lists will be generated on next injection.")
+    CreateStatusMessage("Account lists reset. New lists will use current method settings.",,,, false)
 }
 
 ; =================== Logic - Start bot function ===================
@@ -4078,7 +4099,10 @@ StartBot() {
                 }
 
                 if (botConfig.get("debugMode")) {
-                    FileAppend, % A_Now . " - Heartbeat sent at iteration " . A_Index . "`n", %A_ScriptDir%\heartbeat_log.txt
+                    hbLogDir := A_ScriptDir . "\Logs"
+                    if (!FileExist(hbLogDir))
+                        FileCreateDir, %hbLogDir%
+                    FileAppend, % A_Now . " - Heartbeat sent at iteration " . A_Index . "`n", %hbLogDir%\heartbeat_log.txt
                 }
             }
         }
@@ -4703,8 +4727,8 @@ IsSafeManagedRelativePath(relativePath) {
     if (lowered = "accounts\saved\1\readme.md" || lowered = "specialevents\events\.gitkeep")
         return true
 
-    protectedPrefixes := ["backups\", "logs\", "screenshots\", "accounts\saved\"
-        , "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
+    protectedPrefixes := ["backups\", "logs\", "screenshots\", "config\", "runtime\", "cache\"
+        , "accounts\saved\", "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
         , "accounts\cards\accounts\", "accounts\cards\collections\"
         , "specialevents\events\", "specialevents\pastevents\"]
     for _, prefix in protectedPrefixes {

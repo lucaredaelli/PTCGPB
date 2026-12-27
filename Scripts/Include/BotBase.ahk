@@ -11,7 +11,6 @@ CoordMode, Pixel, Screen
 #Include UiTheme.ahk
 #Include StringCompare.ahk
 pToken := Gdip_Startup()
-;#Include %A_ScriptDir%\Include\Recorder.ahk
 #Include Packs.ahk
 #Include RarityBorder.ahk
 #Include SpecialEvent.ahk
@@ -1768,92 +1767,8 @@ return
 ~+F8::ToggleDevMode()
 ;~F9::restartGameInstance("F9")
 
-; ===== RECORDER HOTKEY =====
-; Fires on every left-click; no-op unless recording is active.
-/*
-~+LButton::
-    if (!rec_Active) {
-        return
-    }
-    if (rec_SuspendCapture) {
-        return
-    }
-    MouseGetPos, rec_DownX, rec_DownY, clickedHwnd
-    if (clickedHwnd != WinExist(session.get("winTitle"))) {
-        return
-    }
-    CoordMode, Mouse, Screen
-    MouseGetPos, rec_DownX, rec_DownY
-    CoordMode, Mouse, Relative
-
-    rec_DownTime := A_TickCount
-    KeyWait, LButton
-
-    CoordMode, Mouse, Screen
-    MouseGetPos, upX, upY
-    CoordMode, Mouse, Relative
-    held := A_TickCount - rec_DownTime
-
-    ; Compute window-relative coords first, then use them for distance
-    WinGetPos, wx, wy, ww, wh, % session.get("winTitle")
-    devX1 := rec_DownX - wx
-    devY1 := rec_DownY - wy
-    devX2 := upX - wx
-    devY2 := upY - wy
-
-    ; Ignore clicks that started outside the emulator window
-    if (devX1 < 0 || devY1 < 0 || devX1 > ww || devY1 > wh) {
-        return
-    }
-
-    dist := Sqrt((devX2 - devX1) ** 2 + (devY2 - devY1) ** 2)
-
-    if (dist > 20)
-        type := "swipe"
-    else if (held >= 500)
-        type := "hold"
-    else
-        type := "click"
-
-    ssPath := RecordingCapture()
-    rawDelay := A_TickCount - rec_LastTime - held
-    delay := (rawDelay > 0) ? rawDelay // Delay : 0
-    rec_LastTime := A_TickCount
-    actionIdx := rec_Actions.Length() + 1
-    LogDebug("[Hook] Pushing action idx=" actionIdx " type=" type " x1=" devX1 " y1=" devY1 " x2=" devX2 " y2=" devY2 " ssPath=" ssPath, "recorder.txt")
-    rec_Actions.Push({type: type, x1: devX1, y1: devY1, x2: devX2, y2: devY2
-        , duration: held, delay: delay, screenshot: ssPath, comment: "", code: ""})
-    LogDebug("[Hook] rec_Actions.Length()=" rec_Actions.Length() " last.screenshot=" rec_Actions[rec_Actions.Length()].screenshot, "recorder.txt")
-    CreateStatusMessage("Recording: Capture`n" type " (" devX1 "," devY1 ")-(" devX2 "," devY2 ") dist=" dist)
-return
-*/
 screenshotscript:
-    if (rec_Active) {
-        rawDelay := A_TickCount - rec_LastTime
-        delay := (rawDelay > 0) ? rawDelay // botConfig.get("Delay") : 0
-        rec_SuspendCapture := true
-        CreateStatusMessage("Recording: Capture`nYou could deside what to do with it later.")
-        rec_LastScreenGrab := ""
-        Screenshot_dev()
-        rec_SuspendCapture := false
-        if (rec_LastScreenGrab != "") {
-            rec_Actions.Push({type: "screenshot"
-                , fileName:       rec_LastScreenGrab.fileName
-                , needlePath:     rec_LastScreenGrab.needlePath
-                , screenshot:     rec_LastScreenGrab.screenshot
-                , x1: rec_LastScreenGrab.x1, y1: rec_LastScreenGrab.y1
-                , x2: rec_LastScreenGrab.x2, y2: rec_LastScreenGrab.y2
-                , x3: rec_LastScreenGrab.x3, y3: rec_LastScreenGrab.y3
-                , delay: delay, screenshot: rec_LastScreenGrab.needlePath
-                , comment: "", code: "", choice: ""})
-            rec_LastTime := A_TickCount
-            CreateStatusMessage("Recording: Image captured")
-        } else {
-            CreateStatusMessage("")
-        }
-    } else {
-        Screenshot_dev()
-    }
+    Screenshot_dev()
 return
 
 Logout:

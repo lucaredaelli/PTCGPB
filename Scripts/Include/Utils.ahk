@@ -391,9 +391,7 @@ HideAllocatedConsole() {
 
 GetScriptIniPathByName(scriptName) {
     scriptName := StrReplace(scriptName, ".ahk")
-    if (RegExMatch(A_ScriptDir, "i)\\Include$"))
-        return A_ScriptDir . "\..\" . scriptName . ".ini"
-    return A_ScriptDir . "\" . scriptName . ".ini"
+    return getScriptBaseFolder() . "\Scripts\" . scriptName . ".ini"
 }
 
 GetWindowRect(hwnd) {

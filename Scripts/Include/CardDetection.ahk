@@ -67,7 +67,7 @@ CheckCardLoading(totalCardsInPack){
 ;-------------------------------------------------------------------------------
 AnalysisBorder(totalCardsInPack) {
     prof := Prof_Scope(A_ThisFunc)
-    global session, isDevelopment, rarityCheckers
+    global session, rarityCheckers
 
     currentPackInfo := {"isVerified": false, "CardSlot": [], "TypeCount": {}}
     loadingBorderCoords := [[121, 269, 154, 272], [121, 297, 154, 300]]
@@ -1035,7 +1035,7 @@ GenerateSyntheticPackImage(cards, ByRef outputPath, highlightIds := "", maxCols 
     scriptInst       := session.get("scriptName")
     helperDir        := A_ScriptDir "\..\Helper"
     helperTool       := helperDir "\cardimage.exe"
-    tmpFile          := helperDir "\" scriptInst ".txt"
+    tmpFile          := A_Temp . "\ptcgpb_cardimage_" . scriptInst . "_" . A_TickCount . ".txt"
     tempDir          := A_ScriptDir . "\..\Screenshots\temp"
 
     if (!FileExist(helperTool))
@@ -1064,14 +1064,19 @@ GenerateSyntheticPackImage(cards, ByRef outputPath, highlightIds := "", maxCols 
 
     hCardImageLock := AcquireCardImageLock()
     if (!hCardImageLock) {
+        if (FileExist(tmpFile))
+            FileDelete, %tmpFile%
         outputPath := ""
         return false
     }
 
-    RunWait, "%helperTool%" "%tmpFile%" "%outputPath%"%highlightArg%%colsArg%, %helperDir%, Hide
+    RunWait, "%helperTool%" "%tmpFile%" "%outputPath%"%highlightArg%%colsArg%, %helperDir%, Hide UseErrorLevel
+    runExitCode := ErrorLevel
     ReleaseCardImageLock(hCardImageLock)
-    if (ErrorLevel) {
-        LogWarn("GenerateSyntheticPackImage failed. ErrorLevel=" . ErrorLevel . " outputPath=" . outputPath, "S4T.txt")
+    if (FileExist(tmpFile))
+        FileDelete, %tmpFile%
+    if (runExitCode) {
+        LogWarn("GenerateSyntheticPackImage failed. ErrorLevel=" . runExitCode . " outputPath=" . outputPath, "S4T.txt")
         outputPath := ""
         return false
     }

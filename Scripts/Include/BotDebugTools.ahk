@@ -35,7 +35,7 @@ SaveStuckScreenshot(reason) {
 
 Screenshot_dev(fileType := "Dev", subDir := "", srcPath := "") {
     prof := Prof_Scope(A_ThisFunc)
-    global session, rec_Active
+    global session
     SetWorkingDir %A_ScriptDir%  ; Ensures the working directory is the script's directory
 
     ; Define folder and file paths

@@ -3,7 +3,6 @@
 PTCGPB.ahk
 LICENSE
 README.md
-usernames_default.txt
 Accounts/*.ahk
 Accounts/Cards/card_database.html
 Accounts/Cards/start_card_dashboard.vbs

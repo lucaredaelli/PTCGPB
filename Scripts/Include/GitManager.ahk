@@ -10,8 +10,10 @@ BuildBackupPaths(cfg) {
     paths := []
     if (GetBackupFlag(cfg, "backupAccountsXml", 1))
         paths.Push({path: "Accounts/Saved", suffix: ".xml"})
-    if (GetBackupFlag(cfg, "backupAccountsJson", 1))
+    if (GetBackupFlag(cfg, "backupAccountsJson", 1)) {
         paths.Push({path: "Accounts/Cards/accounts", suffix: ".json"})
+        paths.Push({path: "Accounts/Cards/collections", suffix: ".json"})
+    }
     if (GetBackupFlag(cfg, "backupSettingsIni", 1))
         paths.Push({path: "Settings.ini"})
     if (GetBackupFlag(cfg, "backupShowcaseIds", 1))
@@ -76,6 +78,14 @@ EnsureDirExists(dirPath) {
 
 BackupCopyFile(srcFile, destFile, logFile) {
     try {
+        if (FileExist(destFile)) {
+            FileGetSize, srcSize, %srcFile%
+            FileGetSize, dstSize, %destFile%
+            FileGetTime, srcTime, %srcFile%, M
+            FileGetTime, dstTime, %destFile%, M
+            if (srcSize = dstSize && srcTime = dstTime)
+                return true
+        }
         FileCopy, %srcFile%, %destFile%, 1
         if (!ErrorLevel)
             return true
@@ -307,52 +317,85 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
 ; =======================================================================
 CommitAndPushGit(gitRoot, logFile, pathsList) {
     try {
+        if (!IsGitRepo(gitRoot)) {
+            LogWarn("Git backup skipped: not a git repository.", logFile)
+            return False
+        }
+
         tmpFile := A_Temp . "\ptcgpb_git_diff.txt"
         gitHistoryFile := gitRoot . "\git_history.csv"
 
-        ; Build git add command - skip missing single files / directories
-        addPaths := ""
+        ; Stage each backup path separately so an empty folder/glob never aborts other entries.
+        stagedAny := False
         for i, entry in pathsList {
             normPath := StrReplace(entry.path, "\", "/")
             normPath := RegExReplace(normPath, "/+$")
-            absPath := gitRoot . "\" . StrReplace(normPath, "/", "\")
+            winPath := StrReplace(normPath, "/", "\")
+            absPath := gitRoot . "\" . winPath
 
             isGlob := InStr(normPath, "*")
             isDir := entry.HasKey("dir") && entry.dir
             hasSuffix := entry.HasKey("suffix") && entry.suffix != ""
 
-            ; Skip missing single files or directories (globs are left to git)
-            if (!isGlob) {
-                if (isDir || hasSuffix) {
-                    if (!InStr(FileExist(absPath), "D"))
-                        continue
-                } else if (!FileExist(absPath)) {
+            pathspec := ""
+            if (hasSuffix) {
+                if (!InStr(FileExist(absPath), "D"))
                     continue
+                entrySuffix := entry.suffix
+                hasMatch := False
+                Loop, Files, %absPath%\*%entrySuffix%, R
+                {
+                    hasMatch := True
+                    break
                 }
+                if (!hasMatch)
+                    continue
+                pathspec := normPath . "/**/*" . entrySuffix
+            } else if (isGlob) {
+                hasMatch := False
+                Loop, Files, %gitRoot%\%winPath%
+                {
+                    if (!InStr(A_LoopFileAttrib, "D")) {
+                        hasMatch := True
+                        break
+                    }
+                }
+                if (!hasMatch)
+                    continue
+                pathspec := normPath
+            } else if (isDir) {
+                if (!InStr(FileExist(absPath), "D"))
+                    continue
+                pathspec := normPath
+            } else {
+                if (!FileExist(absPath))
+                    continue
+                pathspec := normPath
             }
 
-            if (hasSuffix)
-                addPaths .= " """ . normPath . "/**/*" . entry.suffix . """"
-            else if (isGlob)
-                addPaths .= " """ . normPath . """"
-            else if (isDir)
-                addPaths .= " """ . normPath . """"
+            ; -f: include paths that are normally gitignored (user data backups)
+            RunWait, %ComSpec% /c git -C "%gitRoot%" add -f -- "%pathspec%" > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+            addExit := ErrorLevel
+            FileRead, addOutput, %tmpFile%
+            LogDebug("git add [" . pathspec . "] exit=" . addExit . ": " . addOutput, logFile)
+            if (addExit)
+                LogWarn("git add failed for " . pathspec . " (exit=" . addExit . "): " . Trim(addOutput), logFile)
             else
-                addPaths .= " """ . normPath . """"
+                stagedAny := True
         }
 
-        if (addPaths = "") {
+        if (!stagedAny) {
             LogInfo("No files to commit.", logFile)
             return True
         }
 
-        ; -f: include paths that are normally gitignored (user data backups)
-        RunWait, %ComSpec% /c git -C "%gitRoot%" add -f%addPaths% > "%tmpFile%" 2>&1,, Hide UseErrorLevel
-        FileRead, addOutput, %tmpFile%
-        LogDebug("git add output: " . addOutput, logFile)
-
         ; Get staged changes
         RunWait, %ComSpec% /c git -C "%gitRoot%" diff --cached --name-status > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+        if (ErrorLevel) {
+            FileRead, diffErr, %tmpFile%
+            LogWarn("git diff --cached failed (exit=" . ErrorLevel . "): " . Trim(diffErr), logFile)
+            return False
+        }
         FileRead, diffOutput, %tmpFile%
         LogDebug("git diff --cached --name-status output: " . diffOutput, logFile)
 

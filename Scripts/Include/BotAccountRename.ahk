@@ -15,6 +15,8 @@ PickRenameUsername() {
     fileName := A_ScriptDir . "\..\usernames.txt"
     if (FileExist(fileName))
         name := ReadFile("usernames")
+    else if (FileExist(A_ScriptDir . "\..\Data\usernames_default.txt"))
+        name := ReadFile("Data\usernames_default")
     else
         name := ReadFile("usernames_default")
 
