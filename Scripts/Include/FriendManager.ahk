@@ -170,13 +170,15 @@ AddFriends(renew := false, getFC := false) {
     }
 
     if (!getFC && (botConfig.get("groupRerollEnabled") || botConfig.get("useSoloIdsFile"))) {
-        friendIDs := ReadFile("ids")
-        if (!friendIDs)
+        if (botConfig.get("groupRerollEnabled"))
+            friendIDs := ReadFile("Runtime\group_ids")
+        else
+            friendIDs := FriendLists_ReadCodes("SoloFriends")
+        if (!IsObject(friendIDs) || !friendIDs.MaxIndex())
             friendIDs := []
-        session.set("friendIDs", friendIDs)
-
-        if(!HasVal(session.get("friendIDs"), botConfig.get("FriendID")) && botConfig.get("FriendID") != "")
-            session.get("friendIDs").Push(botConfig.get("FriendID"))
+        if(!HasVal(friendIDs, botConfig.get("FriendID")) && botConfig.get("FriendID") != "")
+            friendIDs.Push(botConfig.get("FriendID"))
+        session.set("friendIDs", friendIDs.MaxIndex() ? friendIDs : false)
     } else if (!getFC) {
         session.set("friendIDs", false)
     }
@@ -565,7 +567,14 @@ RemoveFriends(allowStopExit := true) {
     ; before spending time on the friend list.
     SetConfiguredGameSpeed()
 
-    session.set("friendIDs", ReadFile("ids"))
+    if (botConfig.get("groupRerollEnabled"))
+        session.set("friendIDs", ReadFile("Runtime\group_ids"))
+    else if (botConfig.get("useSoloIdsFile")) {
+        soloFriendIDs := FriendLists_ReadCodes("SoloFriends")
+        session.set("friendIDs", (IsObject(soloFriendIDs) && soloFriendIDs.MaxIndex()) ? soloFriendIDs : false)
+    }
+    else
+        session.set("friendIDs", false)
 
     if(!session.get("friendIDs") && botConfig.get("FriendID") = "") {
         if (!session.get("friended") && DeadCheck != 1) {
@@ -863,20 +872,7 @@ showcaseLikes() {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
 
-    ; Read the entire file to avoid concurrent access issues
-    FileRead, content, %A_ScriptDir%\..\showcase_ids.txt
-    ; Remove BOM if present
-    if (SubStr(content, 1, 1) = Chr(0xFEFF))
-        content := SubStr(content, 2)
-    ; Split into lines
-    showcaseIDs := StrSplit(content, "`n", "`r")
-    ; Trim and filter non-empty
-    filteredIDs := []
-    for index, line in showcaseIDs {
-        trimmed := Trim(line)
-        if (trimmed != "")
-            filteredIDs.Push(trimmed)
-    }
+    filteredIDs := FriendLists_ReadCodes("ShowcaseIds")
 
     Loop % filteredIDs.Length()
     {

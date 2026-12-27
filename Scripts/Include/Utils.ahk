@@ -65,6 +65,9 @@ DownloadFile(url, filename) {
     RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
     RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
     localPath = %A_ScriptDir%\..\%filename% ; Change to the folder you want to save the file
+    SplitPath, localPath, , localDir
+    if (localDir != "" && !FileExist(localDir))
+        FileCreateDir, %localDir%
     errored := false
     try {
         whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
@@ -1082,7 +1085,7 @@ AppendFriendCodeToManualVipIds(friendCodeRaw) {
     starCount := ""
     if (IsObject(session)) {
         if (session.get("manualVipValidity") = "Invalid") {
-            AppendGPlog("Solo reroll: skipped manual_vip_ids.txt append for invalid GP: " . clean)
+            AppendGPlog("Solo reroll: skipped Config\FriendLists.ini [ManualVips] append for invalid GP: " . clean)
             return
         }
         name := Trim(session.get("manualVipName"))
@@ -1091,49 +1094,11 @@ AppendFriendCodeToManualVipIds(friendCodeRaw) {
     if (name = "Unknown")
         name := ""
 
-    lineToWrite := clean
+    label := ""
     if (RegExMatch(starCount, "^\d+$"))
-        lineToWrite := clean . " | " . name . " | " . starCount . "/5"
-
-    manualPath := A_ScriptDir . "\..\manual_vip_ids.txt"
-    if FileExist(manualPath) {
-        FileRead, existing, %manualPath%
-        found := false
-        updated := false
-        newContent := ""
-        Loop, Parse, existing, `n, `r
-        {
-            line := Trim(A_LoopField)
-            if (line = "")
-                continue
-            if InStr(line, " | ") {
-                parts := StrSplit(line, " | ")
-                lineDigits := RegExReplace(Trim(parts[1]), "\D", "")
-            } else {
-                lineDigits := RegExReplace(line, "\D", "")
-            }
-            if (lineDigits = clean) {
-                found := true
-                if (!InStr(line, " | ") && lineToWrite != clean) {
-                    line := lineToWrite
-                    updated := true
-                }
-            }
-            newContent .= line . "`n"
-        }
-        if (found) {
-            if (updated) {
-                FileDelete, %manualPath%
-                FileAppend, %newContent%, %manualPath%
-                AppendGPlog("Solo reroll: updated manual_vip_ids.txt: " . lineToWrite)
-            }
-            else
-                return
-            return
-        }
-    }
-    FileAppend, %lineToWrite%`n, %manualPath%
-    AppendGPlog("Solo reroll: appended to manual_vip_ids.txt: " . lineToWrite)
+        label := name . " | " . starCount . "/5"
+    if (IsFunc("FriendLists_AppendManualVip") && Func("FriendLists_AppendManualVip").Call(clean, label))
+        AppendGPlog("Solo reroll: updated Config\FriendLists.ini [ManualVips]: " . clean . (label != "" ? " | " . label : ""))
 }
 
 HasVal(haystack, needle) {

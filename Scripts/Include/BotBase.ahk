@@ -175,7 +175,7 @@ session.set("rerollStartTime", rerollStartTimeValue)
 (botConfig.get("s4tEnabled")) ? session.set("maxAccountPackNum", 9999)
 
 if(botConfig.get("heartBeat"))
-    IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, % "Instance" . session.get("scriptName")
+    IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, % "Instance" . session.get("scriptName")
 
 SetTimer, RefreshAccountLists, 3600000  ; Refresh Account list every hour
 
@@ -340,7 +340,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         Random, rand, 1, Randmax
         session.set("openPack", session.get("packList")[rand])
         session.set("friended", false)
-        IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, % "Instance" . session.get("scriptName")
+        IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, % "Instance" . session.get("scriptName")
 
         session.set("changeDate", getChangeDateTime()) ; get server reset time
 
@@ -448,7 +448,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             if(botConfig.get("groupRerollEnabled")) {
                 mainIdsURL := botConfig.get("mainIdsURL")
                 if(mainIdsURL) {
-                    DownloadFile(mainIdsURL, "ids.txt")
+                    DownloadFile(mainIdsURL, "Runtime\group_ids.txt")
                 }
             }
         }

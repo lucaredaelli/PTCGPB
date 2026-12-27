@@ -12,14 +12,14 @@ PickRenameUsername() {
         return username
     }
 
-    fileName := A_ScriptDir . "\..\usernames.txt"
-    if (FileExist(fileName))
-        name := ReadFile("usernames")
-    else
-        name := ReadFile("usernames_default")
-
-    Random, randomIndex, 1, name.MaxIndex()
-    username := name[randomIndex]
+    name := FriendLists_ReadUsernamesArray()
+    if (name.Length() > 0) {
+        Random, randomIndex, 1, name.MaxIndex()
+        username := name[randomIndex]
+    } else {
+        Random, randomNum, 1, 9999
+        username := "Trainer" . randomNum
+    }
     username := SubStr(username, 1, 14)
     LogDebug("Rename using random username: " . username)
     return username

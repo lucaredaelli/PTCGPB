@@ -655,6 +655,20 @@ LogMissingDiscordWebhook(profileName) {
     CreateStatusMessage(profileName . " Discord webhook missing.",,,, false)
 }
 
+Logging_ParseExtraPingIds(raw) {
+    out := []
+    seen := {}
+    Loop, Parse, raw, % "`n`r,; `t"
+    {
+        id := RegExReplace(Trim(A_LoopField), "\D", "")
+        if (id != "" && !seen.HasKey("_" . id)) {
+            seen["_" . id] := true
+            out.Push(id)
+        }
+    }
+    return out
+}
+
 LogToDiscord(message, screenshotFile := "", ping := false, xmlFile := "", screenshotFile2 := "", altWebhookURL := "", altUserId := "", logSuccessfulDelivery := true) {
     profile := GetActiveDiscordProfile()
     discordPing := ""
@@ -664,7 +678,8 @@ LogToDiscord(message, screenshotFile := "", ping := false, xmlFile := "", screen
 
         if (userId)
             discordPing := "<@" . userId . "> "
-        discordFriends := ReadFile("discord")
+        extraRaw := IsObject(botConfig) ? Trim(botConfig.get("extraPingUserIds")) : ""
+        discordFriends := (extraRaw != "") ? Logging_ParseExtraPingIds(extraRaw) : ReadFile("discord")
         if (discordFriends) {
             for index, value in discordFriends {
                 if (value = "" || value = userId)

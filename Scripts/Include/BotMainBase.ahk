@@ -59,7 +59,7 @@ session.set("manualGPTestModeActive", false)
 session.set("gptest_nonFriends", {})
 
 if(botConfig.get("heartBeat"))
-    IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, Main
+    IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, Main
 
 IniRead, isDeadValue, % session.get("scriptIniFile"), Metrics, isDead, 0
 session.set("isDead", isDeadValue)
@@ -169,7 +169,7 @@ Loop {
 }
 
 if(botConfig.get("heartBeat"))
-    IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, Main
+    IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, Main
 FindImageAndClick("Common_ActivatedSocialInMainMenu", 143, 518, , 1000, 150)
 
 Loop {
@@ -203,12 +203,12 @@ Loop {
             ExitApp
         Sleep, 1000
         if (botConfig.get("heartBeat") && (Mod(A_Index, 60) = 0))
-            IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, Main
+            IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, Main
         Continue
     }
 
     if(botConfig.get("heartBeat"))
-        IniWrite, 1, %A_ScriptDir%\..\HeartBeat.ini, HeartBeat, Main
+        IniWrite, 1, % FriendLists_RuntimeDir() . "\HeartBeat.ini", HeartBeat, Main
     DownloadUpdate(true)
     Delay(1)
     FindImageAndClick("Common_ActivatedSocialInMainMenu", 143, 518, , 1000, 30, 0, true)
@@ -1206,7 +1206,12 @@ FavoriteVipFriends() {
     session.set("gptest_nonFriends", {})
     session.set("gptest_alreadyFavourited", {})
     cacheHadInvalidCodes := false
-    gptestedFile := A_ScriptDir . "\..\FriendsGPTested_" . session.get("scriptName") . ".txt"
+    gptestedFile := FriendLists_GPTestedPath(session.get("scriptName"))
+    if (!FileExist(gptestedFile)) {
+        legacyGp := A_ScriptDir . "\..\FriendsGPTested_" . session.get("scriptName") . ".txt"
+        if (FileExist(legacyGp))
+            FileCopy, %legacyGp%, %gptestedFile%, 0
+    }
     if FileExist(gptestedFile) {
         Loop, Read, %gptestedFile%
         {
@@ -1235,13 +1240,14 @@ FavoriteVipFriends() {
 
     ; Download and load VIP list
     CreateStatusMessage("Downloading vip_ids.txt.",,,, false)
-    if (botConfig.get("groupRerollEnabled") && botConfig.get("vipIdsURL") != "" && !DownloadFile(botConfig.get("vipIdsURL"), "vip_ids.txt")) {
+    if (botConfig.get("groupRerollEnabled") && botConfig.get("vipIdsURL") != "" && !DownloadFile(botConfig.get("vipIdsURL"), "Runtime\vip_ids.txt")) {
         CreateStatusMessage("Failed to download vip_ids.txt. Aborting FavoriteVipFriends...",,,, false)
         return
     }
 
     includesIdsAndNames := false
-    vipFriendsArray := GetFriendAccountsFromFile(A_ScriptDir . "\..\vip_ids.txt", includesIdsAndNames)
+    vipPath := FriendLists_RuntimeDir() . "\vip_ids.txt"
+    vipFriendsArray := (botConfig.get("groupRerollEnabled") && FileExist(vipPath)) ? GetFriendAccountsFromFile(vipPath, includesIdsAndNames) : []
 
     ; Build vipCodeSet from the FULL remote list before any trimming.
     ; This ensures out-of-trim accounts are never mistaken for ex-VIPs during cache pruning.
@@ -1267,12 +1273,13 @@ FavoriteVipFriends() {
         }
     }
 
-    manualVipFile := A_ScriptDir . "\..\manual_vip_ids.txt"
-    if FileExist(manualVipFile) {
-        manualVipFriendsArray := GetFriendAccountsFromFile(manualVipFile, includesIdsAndNames)
-        vipFriendsArray.push(manualVipFriendsArray*)
-        for _, vipFriend in manualVipFriendsArray {
-            vipCode := NormalizeFriendCode(vipFriend.Code)
+    manualVipFriendsArray := FriendLists_ReadAsFriendAccounts("ManualVips")
+    if (manualVipFriendsArray.MaxIndex()) {
+        for _, vipEntry in manualVipFriendsArray {
+            if (vipEntry.Code != "" && vipEntry.Name != "")
+                includesIdsAndNames := true
+            vipFriendsArray.Push(new FriendAccount(vipEntry.Code, vipEntry.Name))
+            vipCode := NormalizeFriendCode(vipEntry.Code)
             if (vipCode != "")
                 vipCodeSet[vipCode] := true
         }
@@ -1580,18 +1587,22 @@ RemoveNonVipFriends() {
     Delay(3)
 
     ; Re-download VIP list ? a GP may have been found during the wait, adding new VIPs
-    if (botConfig.get("vipIdsURL") != "")
-        DownloadFile(botConfig.get("vipIdsURL"), "vip_ids.txt")
+    if (botConfig.get("groupRerollEnabled") && botConfig.get("vipIdsURL") != "")
+        DownloadFile(botConfig.get("vipIdsURL"), "Runtime\vip_ids.txt")
 
     ; Load VIP list from file
     ; Any VIPs missed during favouriting will be caught and handled here
     includesIdsAndNames := false
-    vipFriendsArray := GetFriendAccountsFromFile(A_ScriptDir . "\..\vip_ids.txt", includesIdsAndNames)
+    vipPath := FriendLists_RuntimeDir() . "\vip_ids.txt"
+    vipFriendsArray := (botConfig.get("groupRerollEnabled") && FileExist(vipPath)) ? GetFriendAccountsFromFile(vipPath, includesIdsAndNames) : []
 
-    manualVipFile := A_ScriptDir . "\..\manual_vip_ids.txt"
-    if FileExist(manualVipFile) {
-        manualVipFriendsArray := GetFriendAccountsFromFile(manualVipFile, includesIdsAndNames)
-        vipFriendsArray.push(manualVipFriendsArray*)
+    manualVipFriendsArray := FriendLists_ReadAsFriendAccounts("ManualVips")
+    if (manualVipFriendsArray.MaxIndex()) {
+        for _, vipEntry in manualVipFriendsArray {
+            if (vipEntry.Code != "" && vipEntry.Name != "")
+                includesIdsAndNames := true
+            vipFriendsArray.Push(new FriendAccount(vipEntry.Code, vipEntry.Name))
+        }
     }
 
     ; Scroll to the bottom of the friend list
@@ -1813,7 +1824,7 @@ RemoveNonVipFriends() {
 ; to integers (which would strip leading zeros). The prefix is stripped when writing to file.
 SaveGPTestedCache() {
     global session
-    filePath := A_ScriptDir . "\..\FriendsGPTested_" . session.get("scriptName") . ".txt"
+    filePath := FriendLists_GPTestedPath(session.get("scriptName"))
     FileDelete, %filePath%
     FileAppend, # F: = VIP already starred in-game | N: = not a friend / code not found`n# Format: TYPE:code|name|checked_at`n, %filePath%
     invalidNonFriends := []
@@ -2032,7 +2043,7 @@ GetFriendAccountsFromFile(filePath, ByRef includesIdsAndNames) {
 
     FileRead, fileContent, %filePath%
     if (ErrorLevel) {
-        MsgBox, Failed to read file!
+        LogWarn("GetFriendAccountsFromFile: failed to read " . filePath, "GroupReroll.txt")
         return friendList  ; Return empty array if file can't be read
     }
 

@@ -53,6 +53,7 @@ global pToken := Gdip_Startup()
 #Include %A_ScriptDir%\..\Scripts\Include\Error.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Crinity_UnofficialPatch.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\DownloadUpdate.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\FriendLists.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\FriendManager.ahk
 
 global g_injectIniPath := A_ScriptDir . "\InjectAccount.ini"

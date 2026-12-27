@@ -372,7 +372,9 @@ Agg_ReadMainIni() {
 }
 
 Agg_HeartbeatLost() {
-    path := getScriptBaseFolder() . "\HeartBeat.ini"
+    path := getScriptBaseFolder() . "\Runtime\HeartBeat.ini"
+    if (!FileExist(path))
+        path := getScriptBaseFolder() . "\HeartBeat.ini"
     if (!FileExist(path))
         return false
     FileGetTime, mtime, %path%, M
