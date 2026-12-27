@@ -291,6 +291,10 @@ needlesDict.Add(new Needle("Shop_NoTickets", "ShopNoTickets", new Coordinate(182
 needlesDict.Add(new Needle("Shop_SpecialTicket", "SpecialTicket", new Coordinate(153, 68, 167, 81)))
 needlesDict.Add(new Needle("Shop_ShopTicketLoaded", "ShopTicketLoaded", new Coordinate(72, 166, 86, 182)))
 needlesDict.Add(new Needle("Shop_TileBadge", "ShopTileBadge", new Coordinate(60, 98, 96, 420)))
+needlesDict.Add(new Needle("Shop_PackHourglass_Col3", "ShopPackHourglass", new Coordinate(190, 100, 270, 415)))
+needlesDict.Add(new Needle("Shop_PackHourglass_Col1", "ShopPackHourglass", new Coordinate(20, 100, 95, 415)))
+needlesDict.Add(new Needle("Shop_DialogMaxButton", "ShopMaxButton", new Coordinate(192, 298, 238, 342)))
+needlesDict.Add(new Needle("Shop_SpecialShopTicket", "ShopSpecialShopTicket", new Coordinate(10, 95, 115, 405)))
 
 
 ; Do not use

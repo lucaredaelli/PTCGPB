@@ -96,6 +96,7 @@ session.set("rerollStartTime_local", A_TickCount)
 session.set("maxAccountPackNum", 9999)
 session.set("missionDoneList", {"beginnerMissionsDone": 0, "specialMissionsDone": 0, "resetSpecialMissionsDone": 0, "accountHasPackInTesting": 0, "receivedGiftDone": 0})
 session.set("forceReceiveGiftThisRun", 0)
+session.set("monthlyShopHgCheckedThisRun", false)
 session.set("giftMoreLikely", true)
 session.set("specialMissionClaimUiEvents", {})
 activatedPackList := []
@@ -336,6 +337,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         session.set("isReloadAfterAddFriends", false)
         session.set("favEnteredFromHome", false)
         session.set("OpenedSpecialPack", false)
+        session.set("monthlyShopHgCheckedThisRun", false)
         Randmax := session.get("packList").Length()
         Random, rand, 1, Randmax
         session.set("openPack", session.get("packList")[rand])
@@ -764,14 +766,17 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             }
             ; If only opening extra pack (no daily mission claim)
             else if(!botConfig.get("claimDailyMission") && botConfig.get("openExtraPack")) {
+                shopNavHome := false
+                MaybeClaimMonthlyShopHG(accountMeta, shopNavHome)
                 ; Remove & add friends between 2nd free pack & HG pack if 1-pack method is enabled
                 if(session.get("packMethod")) {
                     session.set("friendsAdded", PackMethod_RenewFriends())
-                    if (!PackMethod_ConsumeStayOnPackScreen()) {
+                    stayOnPack := PackMethod_ConsumeStayOnPackScreen()
+                    if (shopNavHome || !stayOnPack) {
                         GoToMain()
                         EnterFavouritePackFromHome()
                     }
-                } else if(session.get("OpenedSpecialPack")) {
+                } else if(shopNavHome || session.get("OpenedSpecialPack")) {
                     GoToMain()
                     EnterFavouritePackFromHome()
                 }
@@ -795,6 +800,8 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                 GoToMain()
                 doSpecial := (botConfig.get("claimSpecialMissions") = 1)
                 ClaimAllMissionRewards(true, doSpecial, accountMeta)
+                shopNavHome := false
+                MaybeClaimMonthlyShopHG(accountMeta, shopNavHome)
                 bal := GetPtcgpbBalances()
                 if (IsObject(bal) && bal.ok && bal.packHourglasses < 11) {
                     LogInfo("Extra pack: only " . bal.packHourglasses . " pack hourglasses after Daily, skipping")
@@ -913,6 +920,9 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             GoToMain()
             ClaimAllMissionRewards(doDaily, doSpecial, accountMeta)
         }
+
+        shopNavHome := false
+        MaybeClaimMonthlyShopHG(accountMeta, shopNavHome)
 
         forceGift := session.get("forceReceiveGiftThisRun")
         willRunGifts := (session.get("injectMethod") && (forceGift || (botConfig.get("receiveGift") && !session.get("missionDoneList")["receivedGiftDone"] && (!IsObject(accountMeta) || !AccountEligibility_FlagIsSet(accountMeta, "R")))))
@@ -2079,6 +2089,28 @@ GiftPostRunNeedsHomeUi(postRunHomeWorkDone := false) {
         return true
 
     return false
+}
+
+MaybeClaimMonthlyShopHG(ByRef accountMeta, ByRef navigatedToHome := "") {
+    global botConfig, session
+    navigatedToHome := false
+    if (session.get("monthlyShopHgCheckedThisRun"))
+        return false
+    method := botConfig.get("deleteMethod")
+    if (botConfig.get("claimMonthlyShopHG") != 1
+        || !(method = "Inject 13P+" || method = "Inject Wonderpick 96P+" || method = "Inject Rewards"))
+        return false
+    if (!IsObject(accountMeta) && session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+        accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
+    if (IsObject(accountMeta) && !AccountEligibility_MonthlyShopHGAvailable(accountMeta)) {
+        session.set("monthlyShopHgCheckedThisRun", true)
+        return false
+    }
+    session.set("monthlyShopHgCheckedThisRun", true)
+    bought := ClaimMonthlyShopPackHourglasses(60, navigatedToHome, accountMeta)
+    if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+        accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
+    return bought
 }
 
 #Include %A_ScriptDir%\Include\HelpTooltip.ahk

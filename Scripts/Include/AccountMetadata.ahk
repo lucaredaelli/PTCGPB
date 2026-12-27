@@ -991,6 +991,8 @@ AccountMetadata_NewAccount(instance, fileName) {
     account["lastShopClaimAttempt"] := "0"
     account["lastPackPulled"] := 0
     account["lastSpecialPackPulled"] := "0"
+    account["monthlyShopPackMonth"] := ""
+    account["monthlyShopCol1Month"] := ""
     account["lastLoggedIn"] := "0"
     account["shinedust"] := AccountMetadata_NewShinedust()
     account["flags"] := {}
@@ -1317,6 +1319,8 @@ AccountMetadata_ParseAccount(accountJson) {
     if (account["lastPackPulled"] = "" || account["lastPackPulled"] = "0")
         account["lastPackPulled"] := AccountMetadata_ParseString(accountJson, "lastModified", account["lastPackPulled"])
     account["lastSpecialPackPulled"] := AccountMetadata_ParseString(accountJson, "lastSpecialPackPulled", AccountMetadata_ParseNumber(accountJson, "lastSpecialPackPulled", 0))
+    account["monthlyShopPackMonth"] := AccountMetadata_ParseString(accountJson, "monthlyShopPackMonth", "")
+    account["monthlyShopCol1Month"] := AccountMetadata_ParseString(accountJson, "monthlyShopCol1Month", "")
     account["lastLoggedIn"] := AccountMetadata_ParseString(accountJson, "lastLoggedIn", AccountMetadata_ParseNumber(accountJson, "lastLoggedIn", 0))
 
     shinedustPos := InStr(accountJson, """shinedust""")
@@ -1447,6 +1451,10 @@ AccountMetadata_SerializeAccount(account, indent := "") {
         AccountMetadata_AppendJsonString(json, firstField, "lastPackPulled", account["lastPackPulled"], "      ")
     if (account["lastSpecialPackPulled"] != "" && account["lastSpecialPackPulled"] != "0")
         AccountMetadata_AppendJsonString(json, firstField, "lastSpecialPackPulled", account["lastSpecialPackPulled"], "      ")
+    if (account["monthlyShopPackMonth"] != "")
+        AccountMetadata_AppendJsonString(json, firstField, "monthlyShopPackMonth", account["monthlyShopPackMonth"], "      ")
+    if (account["monthlyShopCol1Month"] != "")
+        AccountMetadata_AppendJsonString(json, firstField, "monthlyShopCol1Month", account["monthlyShopCol1Month"], "      ")
     if (account["lastLoggedIn"] != "" && account["lastLoggedIn"] != "0")
         AccountMetadata_AppendJsonString(json, firstField, "lastLoggedIn", account["lastLoggedIn"], "      ")
 
@@ -1646,6 +1654,10 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount, preserveCleared := false
         baseAccount["lastPackPulled"] := patchAccount["lastPackPulled"]
     if (patchAccount["lastSpecialPackPulled"] != "" && patchAccount["lastSpecialPackPulled"] != "0")
         baseAccount["lastSpecialPackPulled"] := patchAccount["lastSpecialPackPulled"]
+    if (patchAccount["monthlyShopPackMonth"] != "" && (baseAccount["monthlyShopPackMonth"] = "" || patchAccount["monthlyShopPackMonth"] > baseAccount["monthlyShopPackMonth"]))
+        baseAccount["monthlyShopPackMonth"] := patchAccount["monthlyShopPackMonth"]
+    if (patchAccount["monthlyShopCol1Month"] != "" && (baseAccount["monthlyShopCol1Month"] = "" || patchAccount["monthlyShopCol1Month"] > baseAccount["monthlyShopCol1Month"]))
+        baseAccount["monthlyShopCol1Month"] := patchAccount["monthlyShopCol1Month"]
     if (patchAccount["lastLoggedIn"] != "" && patchAccount["lastLoggedIn"] != "0")
         baseAccount["lastLoggedIn"] := patchAccount["lastLoggedIn"]
 
@@ -1936,6 +1948,10 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
         account["lastSpecialPackPulled"] := store["accounts"][key]["lastSpecialPackPulled"]
     else if (account["lastSpecialPackPulled"] = "")
         account["lastSpecialPackPulled"] := "0"
+    if (store["accounts"].HasKey(key) && store["accounts"][key]["monthlyShopPackMonth"] != "" && (account["monthlyShopPackMonth"] = "" || store["accounts"][key]["monthlyShopPackMonth"] > account["monthlyShopPackMonth"]))
+        account["monthlyShopPackMonth"] := store["accounts"][key]["monthlyShopPackMonth"]
+    if (store["accounts"].HasKey(key) && store["accounts"][key]["monthlyShopCol1Month"] != "" && (account["monthlyShopCol1Month"] = "" || store["accounts"][key]["monthlyShopCol1Month"] > account["monthlyShopCol1Month"]))
+        account["monthlyShopCol1Month"] := store["accounts"][key]["monthlyShopCol1Month"]
     if (!IsObject(account["flags"]))
         account["flags"] := {}
     if (store["accounts"].HasKey(key) && IsObject(store["accounts"][key]["flags"]) && store["accounts"][key]["flags"].HasKey("W"))
@@ -2169,6 +2185,18 @@ AccountMetadata_SetLastSpecialPackPulledNow(deviceAccount, instance := "", fileN
     if (deviceAccount = "")
         return false
     return AccountMetadata_SetDeviceFields(deviceAccount, {"lastSpecialPackPulled": AccountMetadata_Now()}, instance, fileName)
+}
+
+AccountMetadata_SetMonthlyShopPackMonth(deviceAccount, monthStr, instance := "", fileName := "") {
+    if (deviceAccount = "" || monthStr = "")
+        return false
+    return AccountMetadata_SetDeviceFields(deviceAccount, {"monthlyShopPackMonth": monthStr}, instance, fileName)
+}
+
+AccountMetadata_SetMonthlyShopCol1Month(deviceAccount, monthStr, instance := "", fileName := "") {
+    if (deviceAccount = "" || monthStr = "")
+        return false
+    return AccountMetadata_SetDeviceFields(deviceAccount, {"monthlyShopCol1Month": monthStr}, instance, fileName)
 }
 
 AccountMetadata_SetLastLoggedInNow(deviceAccount, instance := "", fileName := "") {

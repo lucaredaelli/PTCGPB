@@ -1994,6 +1994,8 @@ ShowToolsAndSystemSettings:
     yPos += 22
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimSpecialPack") ? "Checked" : "") " vui_claimSpecialPack_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Claim Special Pack
     yPos += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimMonthlyShopHG") ? "Checked" : "") " vui_claimMonthlyShopHG_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Claim Monthly Shop HG
+    yPos += 22
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("slowMotion") ? "Checked" : "") " vui_slowMotion_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", No Speedmod Menu Clicks
     yPos += 22
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useSoloIdsFile") ? "Checked" : "") " vui_UseSoloIdsFile_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Use ids.txt in Solo Reroll
@@ -2221,6 +2223,7 @@ saveToolsAndSystemSettings:
     botConfig.set("showcaseEnabled", ui_showcaseEnabled_Popup, "ToolsAndSystem")
     botConfig.set("inDepthHistoryImport", ui_inDepthHistoryImport_Popup, "ToolsAndSystem")
     botConfig.set("claimSpecialPack", ui_claimSpecialPack_Popup, "ToolsAndSystem")
+    botConfig.set("claimMonthlyShopHG", ui_claimMonthlyShopHG_Popup, "ToolsAndSystem")
     botConfig.set("claimDailyMission", ui_claimDailyMission_Popup, "ToolsAndSystem")
     botConfig.set("slowMotion", ui_slowMotion_Popup, "ToolsAndSystem")
     botConfig.set("useSoloIdsFile", ui_UseSoloIdsFile_Popup, "ToolsAndSystem")
@@ -2606,6 +2609,7 @@ Save:
         irShinedustChecked := botConfig.get("ocrShinedust") ? "Checked" : ""
         irSaveFCChecked := botConfig.get("saveAccountFriendInfo") ? "Checked" : ""
         irSpecialPackChecked := botConfig.get("claimSpecialPack") ? "Checked" : ""
+        irMonthlyShopHGChecked := botConfig.get("claimMonthlyShopHG") ? "Checked" : ""
 
         g_irDialogResult := "cancel"
         Gui, InjectReqDlg:Destroy
@@ -2629,6 +2633,8 @@ Save:
         Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irShinedust %irShinedustChecked%, Track Shinedust
         irY += 22
         Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irSpecialPack %irSpecialPackChecked%, Claim Special Pack
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irMonthlyShopHG %irMonthlyShopHGChecked%, Claim Monthly Shop HG
         irY += 28
         Gui, InjectReqDlg:Add, Progress, x16 y%irY% w308 h1 Background22262E c22262E, 100
         irY += 10
@@ -2649,7 +2655,7 @@ Save:
     if (PromptClaimSpecialMissionsSevtMismatch())
         botConfig.saveConfigToSettings("ALL")
 
-    if (botConfig.get("deleteMethod") = "Inject Rewards" && !botConfig.get("claimDailyMission") && !botConfig.get("claimSpecialMissions") && !botConfig.get("receiveGift") && !botConfig.get("wonderpickForEventMissions") && !botConfig.get("ocrShinedust") && !botConfig.get("saveAccountFriendInfo") && !botConfig.get("claimSpecialPack")) {
+    if (botConfig.get("deleteMethod") = "Inject Rewards" && !botConfig.get("claimDailyMission") && !botConfig.get("claimSpecialMissions") && !botConfig.get("receiveGift") && !botConfig.get("wonderpickForEventMissions") && !botConfig.get("ocrShinedust") && !botConfig.get("saveAccountFriendInfo") && !botConfig.get("claimSpecialPack") && !botConfig.get("claimMonthlyShopHG")) {
         MsgBox, 48, Setting Warning, No actions are enabled for 'Inject Rewards'. The game will only log in and out for each account.
     }
 
@@ -2727,6 +2733,8 @@ ShowStartBotConfirmDialog() {
     }
     if ((isInjectWP || isInject13P) && botConfig.get("claimSpecialPack"))
         optItems.Push("Claim Special Pack")
+    if ((isInjectWP || isInject13P) && botConfig.get("claimMonthlyShopHG"))
+        optItems.Push("Monthly Shop HG")
     if ((isInjectWP || isInject13P) && botConfig.get("claimDailyMission"))
         optItems.Push("Daily 4 Hourglasses")
     if ((isInjectWP || isInject13P) && botConfig.get("claimSpecialMissions"))
@@ -2959,6 +2967,8 @@ BalanceXMLs:
                 command .= " --s4t-enabled"
             if (botConfig.get("claimSpecialPack"))
                 command .= " --claim-special-pack"
+            if (botConfig.get("claimMonthlyShopHG"))
+                command .= " --claim-monthly-shop-hg"
             if (botConfig.get("spendHourGlass"))
                 command .= " --spend-hourglass"
             if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))
@@ -3412,6 +3422,7 @@ InjectReqDlgOK:
     botConfig.set("ocrShinedust", ui_irShinedust, "SaveForTrade")
     botConfig.set("saveAccountFriendInfo", ui_irSaveFC, "ToolsAndSystem")
     botConfig.set("claimSpecialPack", ui_irSpecialPack, "ToolsAndSystem")
+    botConfig.set("claimMonthlyShopHG", ui_irMonthlyShopHG, "ToolsAndSystem")
     botConfig.saveConfigToSettings("ALL")
     g_irDialogResult := "ok"
     Gui, InjectReqDlg:Destroy
@@ -3602,6 +3613,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_showcaseEnabled_Popup", "showcaseEnabled", "When enabled, gives 5 showcase likes per day to players listed in showcase_ids.txt in the bot's folder`n(one Friend ID per line). The daily counter is shared across instances and resets at the server reset.")
     HelpTT_Add("ui_inDepthHistoryImport_Popup", "inDepthHistoryImport", "This will recover all entries and also check days that already have entries. It is a slightly more time consuming operation and will run independent of the History flag until disabled.")
     HelpTT_Add("ui_claimSpecialPack_Popup", "claimSpecialPack", "When enabled, accounts become eligible for the weekly special pack. The pack becomes available again every Saturday at 01:00 UTC.")
+    HelpTT_Add("ui_claimMonthlyShopHG_Popup", "claimMonthlyShopHG", "Once per month (resets 1st of month 06:00 UTC), spends available Shop Tickets on Pack Hourglasses (cheap 2/12-ticket starter packs first if available, then monthly 3/18-ticket packs). Skips Shop automatically when Shop Tickets < 2.")
     HelpTT_Add("ui_claimDailyMission_Popup", "claimDailyMission", "When enabled, claims the daily mission reward of 4 hourglasses on each account.")
     HelpTT_Add("ui_receiveGift_Popup", "receiveGift", "When enabled, opens claimable gifts in the Gift Box once per account (until reset), restarting only if more batches remain.")
     HelpTT_Add("ui_slowMotion_Popup", "slowMotion", "When enabled, skips ModMenu speed buttons (1x/2x/3x). Use only if you run the game without speedModMenu.`nLeave off when the game is sped up with the ModMenu.")
@@ -3659,6 +3671,7 @@ HelpTT_Init() {
     g_HelpTT["ui_irGift"] := g_HelpTT["ui_receiveGift_Popup"]
     g_HelpTT["ui_irShinedust"] := g_HelpTT["ui_ocrShinedust_Popup"]
     g_HelpTT["ui_irSpecialPack"] := g_HelpTT["ui_claimSpecialPack_Popup"]
+    g_HelpTT["ui_irMonthlyShopHG"] := g_HelpTT["ui_claimMonthlyShopHG_Popup"]
 
     ; --- Popup: Version Manager
     HelpTT_Add("ui_UpdateChannel", "updateChannel", "Release channel to check for updates: 'stable' for official releases, 'beta' for pre-release builds.")

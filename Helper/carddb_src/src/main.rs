@@ -60,6 +60,8 @@ enum Command {
         #[arg(long, default_value_t = false)]
         claim_special_pack: bool,
         #[arg(long, default_value_t = false)]
+        claim_monthly_shop_hg: bool,
+        #[arg(long, default_value_t = false)]
         spend_hourglass: bool,
         #[arg(long, default_value_t = false)]
         force_inject: bool,
@@ -89,6 +91,8 @@ enum Command {
         s4t_enabled: bool,
         #[arg(long, default_value_t = false)]
         claim_special_pack: bool,
+        #[arg(long, default_value_t = false)]
+        claim_monthly_shop_hg: bool,
         #[arg(long, default_value_t = false)]
         spend_hourglass: bool,
         #[arg(long, default_value_t = false)]
@@ -279,6 +283,7 @@ fn run(cli: Cli) -> Result<()> {
             ocr_shinedust,
             s4t_enabled,
             claim_special_pack,
+            claim_monthly_shop_hg,
             spend_hourglass,
             force_inject,
             force_clear_used,
@@ -296,6 +301,7 @@ fn run(cli: Cli) -> Result<()> {
                 ocr_shinedust,
                 s4t_enabled,
                 claim_special_pack,
+                claim_monthly_shop_hg,
                 spend_hourglass,
                 force_inject,
                 force_clear_used,
@@ -313,6 +319,7 @@ fn run(cli: Cli) -> Result<()> {
             ocr_shinedust,
             s4t_enabled,
             claim_special_pack,
+            claim_monthly_shop_hg,
             spend_hourglass,
             force_inject,
         } => balance_xmls(
@@ -330,6 +337,7 @@ fn run(cli: Cli) -> Result<()> {
                 ocr_shinedust,
                 s4t_enabled,
                 claim_special_pack,
+                claim_monthly_shop_hg,
                 spend_hourglass,
                 force_inject,
                 force_clear_used: false,
@@ -2475,6 +2483,7 @@ struct ScheduleOptions {
     #[allow(dead_code)]
     s4t_enabled: bool,
     claim_special_pack: bool,
+    claim_monthly_shop_hg: bool,
     spend_hourglass: bool,
     force_inject: bool,
     force_clear_used: bool,
@@ -2936,6 +2945,32 @@ fn last_special_pack_reset_utc(now: DateTime<Utc>) -> DateTime<Utc> {
     reset
 }
 
+fn current_shop_month_utc(now: DateTime<Utc>) -> String {
+    (now - Duration::hours(6)).format("%Y%m").to_string()
+}
+
+fn monthly_shop_hg_available(account: &Value) -> bool {
+    let cur = current_shop_month_utc(Utc::now());
+    if field_str(account, "monthlyShopPackMonth") == cur {
+        return false;
+    }
+    let min_tickets = if field_str(account, "monthlyShopCol1Month") == cur {
+        18
+    } else {
+        2
+    };
+    if let Some(tickets) = account
+        .get("balances")
+        .and_then(|b| b.get("shopTickets"))
+        .and_then(|v| v.as_i64())
+    {
+        if tickets >= 0 && tickets < min_tickets {
+            return false;
+        }
+    }
+    true
+}
+
 fn special_pack_available(account: &Value) -> bool {
     let last = field_str(account, "lastSpecialPackPulled");
     if last.is_empty() || last == "0" {
@@ -2959,6 +2994,7 @@ fn inject_rewards_eligible(
         && !options.receive_gift
         && !do_shinedust
         && !options.claim_special_pack
+        && !options.claim_monthly_shop_hg
     {
         return !was_after_daily_reset(field_str(account, "lastLoggedIn"));
     }
@@ -2971,6 +3007,7 @@ fn inject_rewards_eligible(
         || (options.receive_gift && !flag_value(account, "R"))
         || (do_shinedust && hours_since(shinedust_updated_at(account)) >= 24)
         || (options.claim_special_pack && special_pack_available(account))
+        || (options.claim_monthly_shop_hg && monthly_shop_hg_available(account))
 }
 
 fn inject_pack_eligible(account: &Value, options: &ScheduleOptions) -> bool {
@@ -5033,6 +5070,7 @@ mod tests {
                 ocr_shinedust: false,
                 s4t_enabled: false,
                 claim_special_pack: false,
+                claim_monthly_shop_hg: false,
                 spend_hourglass: false,
                 force_inject: false,
                 force_clear_used: false,
@@ -5068,6 +5106,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5110,6 +5149,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5143,6 +5183,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5209,6 +5250,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5266,6 +5308,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5318,6 +5361,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5426,6 +5470,7 @@ mod tests {
             ocr_shinedust: false,
             s4t_enabled: false,
             claim_special_pack: false,
+            claim_monthly_shop_hg: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5942,5 +5987,40 @@ mod tests {
             .to_string();
         let before_reset = json!({ "lastSpecialPackPulled": before_reset_ts });
         assert!(eligible(&before_reset, &options, &[]));
+
+        options.claim_special_pack = false;
+        options.claim_monthly_shop_hg = true;
+        let cur_month = current_shop_month_utc(Utc::now());
+        assert!(eligible(&json!({}), &options, &[]));
+        assert!(!eligible(
+            &json!({ "monthlyShopPackMonth": cur_month }),
+            &options,
+            &[]
+        ));
+        assert!(eligible(
+            &json!({ "monthlyShopPackMonth": "202001" }),
+            &options,
+            &[]
+        ));
+        assert!(!eligible(
+            &json!({ "monthlyShopCol1Month": cur_month, "balances": { "shopTickets": 15 } }),
+            &options,
+            &[]
+        ));
+        assert!(eligible(
+            &json!({ "monthlyShopCol1Month": cur_month, "balances": { "shopTickets": 18 } }),
+            &options,
+            &[]
+        ));
+        assert!(eligible(
+            &json!({ "monthlyShopCol1Month": "202001", "balances": { "shopTickets": 15 } }),
+            &options,
+            &[]
+        ));
+        assert!(!eligible(
+            &json!({ "balances": { "shopTickets": 1 } }),
+            &options,
+            &[]
+        ));
     }
 }

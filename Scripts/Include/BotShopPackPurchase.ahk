@@ -6,6 +6,7 @@
 ;-------------------------------------------------------------------------------
 GoToShopFromHome(timeoutSeconds := 20) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)) {
         LogDebug("GoToShopFromHome: Home not detected, moving to Main first")
@@ -43,11 +44,11 @@ GoToShopFromHome(timeoutSeconds := 20) {
     failSafeTime := 0
     lastTap := 0
     Loop {
-        if (lastTap = 0 || (A_TickCount - lastTap > 8000 && FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))) {
+        if (lastTap = 0 || (A_TickCount - lastTap > 2000 && FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true) && FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, 0, , true))) {
             adbClick_wbb(207, 391)
             lastTap := A_TickCount
         }
-        Delay(1)
+        Delay(0.4)
 
         ; The Home "Shop" label is gone once the shop page is open.
         if (FindOrLoseImage("Common_ShopButtonInMain", 1, 0, , true)) {
@@ -74,6 +75,7 @@ GoToShopFromHome(timeoutSeconds := 20) {
 ;-------------------------------------------------------------------------------
 ClaimShopDailyGift(loadTimeoutSeconds := 60, purchaseTimeoutSeconds := 30) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!GoToShopFromHome())
         return false
@@ -337,6 +339,7 @@ GoToShopPack(packID, loadTimeoutSeconds := 60) {
     adbClick_wbb(204, 458)
     Delay(3)
     ; finding correct tab
+    session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
         if (FindOrLoseImage("Shop_SpecialTicket", 0, 0, , true)) {
@@ -431,4 +434,458 @@ BuyShopPack(purchaseTimeoutSeconds := 30) {
             return false
         }
     }
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_FindNeedleCenter - Locate a needle in its Coords.ahk rect using
+; ImageSearchClient and return exact adbClick logical coordinates centered on
+; the matched needle, compensating for MuMu client width (e.g. 275 vs 283).
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_FindNeedleCenter(needleKey, ByRef outX, ByRef outY, variation := 50) {
+    global needlesDict, session
+
+    outX := 0
+    outY := 0
+    needleObj := needlesDict.Get(needleKey)
+    if (!IsObject(needleObj))
+        return false
+    pNeedle := GetNeedle(A_ScriptDir . "\Needles\" . needleObj.imageName . ".png")
+    if (!IsObject(pNeedle) || !pNeedle.needle)
+        return false
+    c := needleObj.coords
+    count := ImageSearchClient(pNeedle, c.startX, c.startY, c.endX, c.endY, variation, matchList, "", 1)
+    if (count < 1 || matchList = "")
+        return false
+    firstLine := StrSplit(matchList, "`n")[1]
+    pos := StrSplit(firstLine, ",")
+    if (pos[1] = "" || pos[2] = "")
+        return false
+    needleW := Gdip_GetImageWidth(pNeedle.needle)
+    needleH := Gdip_GetImageHeight(pNeedle.needle)
+    if (needleW <= 0)
+        needleW := 14
+    if (needleH <= 0)
+        needleH := 14
+    clientW := 283
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (hwnd) {
+        VarSetCapacity(rc, 16, 0)
+        if (DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)) {
+            cw := NumGet(rc, 8, "int")
+            if (cw > 0)
+                clientW := cw
+        }
+    }
+    outX := Round(((pos[1] + 0) + (needleW / 2)) * 283 / clientW)
+    outY := Round(((pos[2] + 0) - MuMuBias()) + (needleH / 2))
+    return true
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_RowHasMonthlyBadge - Return true when the row containing a
+; matched Pack Hourglass at rowClientY displays the slate-grey Monthly expiry
+; pill (clock + timer, checked language-independently via RGB in Col2 & Col3,
+; skipping Col1 where overlays may sit). Starter rows have 0 slate pixels;
+; Monthly rows have ~185-198 pixels.
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_RowHasMonthlyBadge(rowClientY, minSlatePx := 40) {
+    global session
+
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (!hwnd)
+        return false
+    pBmp := ImageFrameCache_Get(hwnd)
+    if (!pBmp)
+        return false
+    clientW := Gdip_GetImageWidth(pBmp)
+    clientH := Gdip_GetImageHeight(pBmp)
+    if (clientW <= 0 || clientH <= 0)
+        return false
+    y1 := Max(40, rowClientY - 44)
+    y2 := Min(clientH - 1, rowClientY - 32)
+    if (y2 < y1)
+        return false
+
+    scaleX := clientW / 275.0
+    cols := [[Round(96 * scaleX), Round(127 * scaleX)], [Round(181 * scaleX), Round(212 * scaleX)]]
+    slateCount := 0
+    for _, col in cols {
+        x1 := Max(0, col[1])
+        x2 := Min(clientW - 1, col[2])
+        y := y1
+        while (y <= y2) {
+            x := x1
+            while (x <= x2) {
+                argb := Gdip_GetPixel(pBmp, x, y)
+                r := (argb >> 16) & 0xFF
+                g := (argb >> 8) & 0xFF
+                b := argb & 0xFF
+                if (r >= 105 && r <= 168 && g >= 120 && g <= 182 && b >= 145 && b <= 208 && (b - r) >= 20 && (b - r) <= 65) {
+                    slateCount++
+                    if (slateCount >= minSlatePx)
+                        return true
+                }
+                x++
+            }
+            y++
+        }
+    }
+    return false
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_FindTileMatchingType - Locate a Pack Hourglass tile in the safe
+; viewport band (y=125..355) whose row matches wantMonthly (false=Starter,
+; true=Monthly). Returns true and outputs exact adbClick logical coords.
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_FindTileMatchingType(needleKey, wantMonthly, ByRef outX, ByRef outY, variation := 60) {
+    global needlesDict, session
+
+    outX := 0
+    outY := 0
+    needleObj := needlesDict.Get(needleKey)
+    if (!IsObject(needleObj))
+        return false
+    pNeedle := GetNeedle(A_ScriptDir . "\Needles\" . needleObj.imageName . ".png")
+    if (!IsObject(pNeedle) || !pNeedle.needle)
+        return false
+    c := needleObj.coords
+    y1 := Max(c.startY, 145)
+    y2 := Min(c.endY, 355)
+    count := ImageSearchClient(pNeedle, c.startX, y1, c.endX, y2, variation, matchList, "", 0)
+    if (count < 1 || matchList = "")
+        return false
+
+    needleW := Gdip_GetImageWidth(pNeedle.needle)
+    needleH := Gdip_GetImageHeight(pNeedle.needle)
+    if (needleW <= 0)
+        needleW := 14
+    if (needleH <= 0)
+        needleH := 14
+    clientW := 283
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (hwnd) {
+        VarSetCapacity(rc, 16, 0)
+        if (DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)) {
+            cw := NumGet(rc, 8, "int")
+            if (cw > 0)
+                clientW := cw
+        }
+    }
+
+    lines := StrSplit(matchList, "`n")
+    for _, line in lines {
+        pos := StrSplit(line, ",")
+        if (pos[1] = "" || pos[2] = "")
+            continue
+        mx := pos[1] + 0
+        my := pos[2] + 0
+        isMonthly := ShopMonthlyHG_RowHasMonthlyBadge(my)
+        if (wantMonthly = "" || isMonthly = wantMonthly) {
+            outX := Round((mx + (needleW / 2)) * 283 / clientW)
+            outY := Round((my - MuMuBias()) + (needleH / 2))
+            return true
+        }
+    }
+    return false
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_HasSpecialTicketSentinel - True when the Special Shop Ticket
+; icon appears below the Hourglasses section, signalling we passed all HGs.
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_HasSpecialTicketSentinel(variation := 65) {
+    return ShopMonthlyHG_FindNeedleCenter("Shop_SpecialShopTicket", dummyX, dummyY, variation)
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_SlowScrollDown - Deterministic slow drag without fling inertia
+; (~80px in 275x528 client space, less than 1/3 of the Shop viewport).
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_SlowScrollDown() {
+    prof := Prof_Scope(A_ThisFunc)
+    adbSwipe("270 620 270 460 750")
+    ImageFrameCache_Invalidate()
+    DelayH(350)
+}
+
+;-------------------------------------------------------------------------------
+; ShopMonthlyHG_BuyTileAt - Open a Pack Hourglass tile, tap the >> (MAX) button,
+; confirm OK, wait for "Exchange completed", and refresh RAM balances.
+; Returns true if at least one hourglass/bundle was purchased.
+;-------------------------------------------------------------------------------
+ShopMonthlyHG_BuyTileAt(tapX, tapY, ByRef curTickets, ByRef totalHgGained, ByRef totalTicketsSpent, minCost, purchaseTimeoutSeconds := 25) {
+    global session
+    prof := Prof_Scope(A_ThisFunc)
+
+    if (curTickets >= 0 && curTickets < minCost)
+        return false
+
+    beforeTickets := curTickets
+    beforeHg := -1
+    if (IsObject(balBefore := GetPtcgpbBalances(2, 5000)) && balBefore.ok) {
+        beforeTickets := balBefore.shopTickets
+        beforeHg := balBefore.packHourglasses
+        curTickets := beforeTickets
+        if (curTickets < minCost)
+            return false
+    }
+
+    dialogOpen := false
+    openStart := A_TickCount
+    lastTap := 0
+    Loop {
+        if (A_TickCount - lastTap > 2500) {
+            adbClick_wbb(tapX, tapY)
+            lastTap := A_TickCount
+        }
+        DelayH(100)
+        if (FindOrLoseImage("Shop_PackDialogOK", 0, 0, 60, true)) {
+            dialogOpen := true
+            break
+        }
+        if ((A_TickCount - openStart) > 6500)
+            break
+    }
+
+    if (!dialogOpen) {
+        ; Dismiss a possible unaffordable/sold-out dialog (greyed-out OK) cleanly.
+        if (!FindOrLoseImage("Shop_TicketIcon", 0, 0, , true)) {
+            adbClick_wbb(141, 431)
+            DelayH(450)
+        }
+        return false
+    }
+
+    DelayH(180)
+    if (ShopMonthlyHG_FindNeedleCenter("Shop_DialogMaxButton", maxX, maxY, 50)) {
+        LogDebug("ShopMonthlyHG_BuyTileAt: >> MAX needle matched logical=(" . maxX . "," . maxY . ")", "ShopClaim.txt")
+        adbClick_wbb(maxX, maxY)
+    } else {
+        LogDebug("ShopMonthlyHG_BuyTileAt: >> MAX needle not found, using measured fallback (220,321)", "ShopClaim.txt")
+        adbClick_wbb(220, 321)
+    }
+    DelayH(200)
+    adbClick_wbb(201, 386) ; blue OK
+
+    bought := false
+    buyStart := A_TickCount
+    lastOkTap := A_TickCount
+    Loop {
+        DelayH(100)
+        if (FindOrLoseImage("Shop_ExchangeDoneButton", 0, 0, 60, true)
+            || FindOrLoseImage("Shop_PurchaseOKButton", 0, 0, 60, true)) {
+            adbClick_wbb(141, 364) ; OK of "Exchange completed"
+            DelayH(180)
+            dismissStart := A_TickCount
+            while ((A_TickCount - dismissStart) < 720) {
+                if (!FindOrLoseImage("Shop_ExchangeDoneButton", 0, 0, 60, true)
+                    && !FindOrLoseImage("Shop_PurchaseOKButton", 0, 0, 60, true))
+                    break
+                Sleep, 60
+            }
+            bought := true
+            break
+        }
+        if ((A_TickCount - lastOkTap) > 4000 && FindOrLoseImage("Shop_PackDialogOK", 0, 0, 60, true)) {
+            adbClick_wbb(201, 386)
+            lastOkTap := A_TickCount
+        }
+        if ((A_TickCount - buyStart) // 1000 > purchaseTimeoutSeconds) {
+            LogWarn("ShopMonthlyHG_BuyTileAt: timed out waiting for Exchange completed", "ShopClaim.txt")
+            adbClick_wbb(141, 431)
+            DelayH(400)
+            break
+        }
+    }
+
+    if (bought) {
+        balAfter := GetPtcgpbBalances()
+        if (IsObject(balAfter) && balAfter.ok) {
+            if (beforeTickets >= 0 && balAfter.shopTickets <= beforeTickets)
+                totalTicketsSpent += (beforeTickets - balAfter.shopTickets)
+            if (beforeHg >= 0 && balAfter.packHourglasses >= beforeHg)
+                totalHgGained += (balAfter.packHourglasses - beforeHg)
+            curTickets := balAfter.shopTickets
+            da := GetCurrentDeviceAccountForMetadata()
+            if (da != "" && (fnSetBal := Func("AccountMetadata_SetBalances")))
+                fnSetBal.Call(da, balAfter.shinedust, balAfter.packHourglasses, balAfter.wonderHourglasses, balAfter.shopTickets, session.get("scriptName"), session.get("accountFileName"))
+        }
+    }
+    return bought
+}
+
+;-------------------------------------------------------------------------------
+; ClaimMonthlyShopPackHourglasses - Once per month (resets 1st 06:00 UTC),
+; spend available Shop Tickets on Pack Hourglasses: cheap starter packs (2/12
+; tickets) first if still available, then monthly packs (3/18 tickets).
+; Skips opening the Shop entirely when RAM reports < 2 Shop Tickets.
+;-------------------------------------------------------------------------------
+ClaimMonthlyShopPackHourglasses(loadTimeoutSeconds := 60, ByRef navigatedToHome := "", accountMeta := "") {
+    global session
+    prof := Prof_Scope(A_ThisFunc)
+    navigatedToHome := false
+
+    curMonth := AccountEligibility_CurrentShopMonthUTC()
+    minTickets := (IsObject(accountMeta) && Trim(accountMeta["monthlyShopCol1Month"]) = curMonth) ? 18 : 2
+    scriptName := session.get("scriptName")
+    accFile := session.get("accountFileName")
+    da := GetCurrentDeviceAccountForMetadata()
+
+    bal := GetPtcgpbBalances(2, 5000)
+    hasBal := (IsObject(bal) && bal.ok)
+    curTickets := hasBal ? bal.shopTickets : -1
+    if (hasBal && da != "" && (fnSetBal := Func("AccountMetadata_SetBalances")))
+        fnSetBal.Call(da, bal.shinedust, bal.packHourglasses, bal.wonderHourglasses, bal.shopTickets, scriptName, accFile)
+
+    if (hasBal && curTickets < minTickets) {
+        LogInfo("Monthly Shop HG skipped (tickets=" . curTickets . " < " . minTickets . ") | account=" . accFile, "ShopClaim.txt")
+        return false
+    }
+
+    navigatedToHome := true
+    GoToMain()
+    if (!GoToShopFromHome()) {
+        LogWarn("ClaimMonthlyShopPackHourglasses: failed to open Shop", "ShopClaim.txt")
+        return false
+    }
+
+    shopLoaded := false
+    session.set("failSafe", A_TickCount)
+    failSafeTime := 0
+    Loop {
+        if (FindOrLoseImage("Shop_TicketIcon", 0, 0, , true)) {
+            shopLoaded := true
+            break
+        }
+        Delay(0.4)
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+        CreateStatusMessage("Waiting for shop to load...(" . failSafeTime . "/" . loadTimeoutSeconds . " seconds)")
+        if (failSafeTime > loadTimeoutSeconds) {
+            LogWarn("ClaimMonthlyShopPackHourglasses: shop did not load in time", "ShopClaim.txt")
+            break
+        }
+    }
+
+    if (!shopLoaded) {
+        GoToMain()
+        return false
+    }
+
+    DelayH(350)
+    totalHgGained := 0
+    totalTicketsSpent := 0
+    doneStarter := false
+    doneMonthly := false
+    hadBuyFailure := false
+    monthlyBought := false
+    monthlyCol3Cleared := false
+    monthlyCol1Cleared := false
+    reachedSentinel := false
+    maxScrollSteps := 8
+
+    ; Closed-loop, language-independent scroll over Main -> Tickets.
+    ; Slow 160px/750ms drags (~80px client step) prevent fling overshoot.
+    ; Starter rows have no slate expiry pill above them; Monthly rows have one.
+    ; Special Shop Ticket acts as the deterministic stop sentinel below Monthly.
+    Loop, % (maxScrollSteps + 1) {
+        if (curTickets >= 0 && curTickets < minTickets)
+            break
+
+        if (!doneStarter) {
+            starterFound := false
+            starterFailed := false
+            if (curTickets < 0 || curTickets >= 12) {
+                if (ShopMonthlyHG_FindTileMatchingType("Shop_PackHourglass_Col3", false, tx, ty)) {
+                    starterFound := true
+                    LogDebug("ClaimMonthlyShopPackHourglasses: Starter Col3 at logical=(" . tx . "," . ty . ") step=" . (A_Index - 1), "ShopClaim.txt")
+                    if (!ShopMonthlyHG_BuyTileAt(tx, ty, curTickets, totalHgGained, totalTicketsSpent, 12)) {
+                        starterFailed := true
+                        hadBuyFailure := true
+                    }
+                }
+            }
+            if (curTickets < 0 || curTickets >= 2) {
+                if (ShopMonthlyHG_FindTileMatchingType("Shop_PackHourglass_Col1", false, tx, ty)) {
+                    starterFound := true
+                    LogDebug("ClaimMonthlyShopPackHourglasses: Starter Col1 at logical=(" . tx . "," . ty . ") step=" . (A_Index - 1), "ShopClaim.txt")
+                    if (!ShopMonthlyHG_BuyTileAt(tx, ty, curTickets, totalHgGained, totalTicketsSpent, 2)) {
+                        starterFailed := true
+                        hadBuyFailure := true
+                    }
+                }
+            }
+            if (starterFound && !starterFailed)
+                doneStarter := true
+        }
+
+        if (!doneMonthly) {
+            monthlyFound := false
+            monthlyFailed := false
+            if (curTickets < 0 || curTickets >= 18) {
+                if (ShopMonthlyHG_FindTileMatchingType("Shop_PackHourglass_Col3", true, tx, ty)) {
+                    monthlyFound := true
+                    LogDebug("ClaimMonthlyShopPackHourglasses: Monthly Col3 at logical=(" . tx . "," . ty . ") step=" . (A_Index - 1), "ShopClaim.txt")
+                    if (ShopMonthlyHG_BuyTileAt(tx, ty, curTickets, totalHgGained, totalTicketsSpent, 18)) {
+                        monthlyBought := true
+                        if (curTickets < 0 || curTickets >= 18)
+                            monthlyCol3Cleared := true
+                    } else {
+                        monthlyFailed := true
+                        hadBuyFailure := true
+                    }
+                }
+            }
+            if (curTickets < 0 || curTickets >= 3) {
+                if (ShopMonthlyHG_FindTileMatchingType("Shop_PackHourglass_Col1", true, tx, ty)) {
+                    monthlyFound := true
+                    LogDebug("ClaimMonthlyShopPackHourglasses: Monthly Col1 at logical=(" . tx . "," . ty . ") step=" . (A_Index - 1), "ShopClaim.txt")
+                    if (ShopMonthlyHG_BuyTileAt(tx, ty, curTickets, totalHgGained, totalTicketsSpent, 3)) {
+                        monthlyBought := true
+                        if (curTickets < 0 || curTickets >= 3)
+                            monthlyCol1Cleared := true
+                    } else {
+                        monthlyFailed := true
+                        hadBuyFailure := true
+                    }
+                }
+            }
+            if (monthlyFound && !monthlyFailed) {
+                doneMonthly := true
+                break
+            }
+        }
+
+        if (curTickets >= 0 && curTickets < ((minTickets >= 18) ? 18 : (doneStarter ? 3 : 2)))
+            break
+
+        if (ShopMonthlyHG_HasSpecialTicketSentinel()) {
+            reachedSentinel := true
+            if (!hadBuyFailure) {
+                if (curTickets < 0 || curTickets >= 18)
+                    monthlyCol3Cleared := true
+                if (curTickets < 0 || curTickets >= 3)
+                    monthlyCol1Cleared := true
+            }
+            LogDebug("ClaimMonthlyShopPackHourglasses: Special Shop Ticket sentinel reached at step=" . (A_Index - 1), "ShopClaim.txt")
+            break
+        }
+
+        if (A_Index <= maxScrollSteps)
+            ShopMonthlyHG_SlowScrollDown()
+    }
+
+    GoToMain()
+    shouldStampMonth := (!hadBuyFailure && monthlyCol3Cleared && monthlyCol1Cleared)
+    shouldStampCol1 := (!hadBuyFailure && !shouldStampMonth && monthlyCol1Cleared)
+    if (da != "" && shouldStampMonth) {
+        AccountMetadata_SetMonthlyShopPackMonth(da, curMonth, scriptName, accFile)
+    } else if (da != "" && shouldStampCol1) {
+        AccountMetadata_SetMonthlyShopCol1Month(da, curMonth, scriptName, accFile)
+        LogInfo("Monthly Shop HG: stamped Col1 cleared for " . curMonth . " (minTickets=18) | account=" . accFile . " | monthlyBought=" . (monthlyBought ? 1 : 0) . " | reachedSentinel=" . (reachedSentinel ? 1 : 0) . " | remainingTickets=" . curTickets, "ShopClaim.txt")
+    } else if (da != "") {
+        LogInfo("Monthly Shop HG: skipped stamping month " . curMonth . " | account=" . accFile . " | hadBuyFailure=" . (hadBuyFailure ? 1 : 0) . " | monthlyBought=" . (monthlyBought ? 1 : 0) . " | col3Cleared=" . (monthlyCol3Cleared ? 1 : 0) . " | col1Cleared=" . (monthlyCol1Cleared ? 1 : 0) . " | reachedSentinel=" . (reachedSentinel ? 1 : 0) . " | remainingTickets=" . curTickets, "ShopClaim.txt")
+    }
+    LogInfo("Monthly Shop HG complete | account=" . accFile . " | bought=" . totalHgGained . " Pack HG | ticketsSpent=" . totalTicketsSpent . " | remainingTickets=" . curTickets, "ShopClaim.txt")
+    return (totalHgGained > 0)
 }

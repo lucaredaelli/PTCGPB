@@ -903,6 +903,29 @@ AccountEligibility_GetShinedustLastUpdatedAt(accountMeta) {
     return shinedust["lastUpdatedAt"]
 }
 
+AccountEligibility_CurrentShopMonthUTC() {
+    utc := A_NowUTC
+    utc += -6, Hours
+    return SubStr(utc, 1, 6)
+}
+
+AccountEligibility_MonthlyShopHGAvailable(accountMeta) {
+    if (!IsObject(accountMeta))
+        return true
+    curMonth := AccountEligibility_CurrentShopMonthUTC()
+    if (Trim(accountMeta["monthlyShopPackMonth"]) = curMonth)
+        return false
+    tickets := -1
+    if (IsObject(accountMeta["balances"]) && accountMeta["balances"].HasKey("shopTickets") && accountMeta["balances"]["shopTickets"] != "")
+        tickets := accountMeta["balances"]["shopTickets"] + 0
+    minTickets := (Trim(accountMeta["monthlyShopCol1Month"]) = curMonth) ? 18 : 2
+    if (tickets >= 0 && tickets < minTickets)
+        return false
+    if (minTickets <= 2 && tickets >= 0 && tickets < 3 && AccountEligibility_WasAfterDailyReset(accountMeta["lastLoggedIn"]))
+        return false
+    return true
+}
+
 AccountEligibility_InjectRewardsEligible(accountMeta) {
     global botConfig
 
@@ -912,8 +935,9 @@ AccountEligibility_InjectRewardsEligible(accountMeta) {
     doGift := botConfig.get("receiveGift")
     doShinedust := botConfig.get("ocrShinedust")
     doSpecialPack := botConfig.get("claimSpecialPack")
+    doMonthlyShopHG := botConfig.get("claimMonthlyShopHG")
 
-    if (!doWonderpick && !doDailyMission && !doSpecialMissions && !doGift && !doShinedust && !doSpecialPack)
+    if (!doWonderpick && !doDailyMission && !doSpecialMissions && !doGift && !doShinedust && !doSpecialPack && !doMonthlyShopHG)
         return !AccountEligibility_WasAfterDailyReset(accountMeta["lastLoggedIn"])
 
     if (doDailyMission && !AccountEligibility_WasAfterDailyReset(accountMeta["lastLoggedIn"]))
@@ -927,6 +951,8 @@ AccountEligibility_InjectRewardsEligible(accountMeta) {
     if (doShinedust && AccountEligibility_HoursSince(AccountEligibility_GetShinedustLastUpdatedAt(accountMeta)) >= 24)
         return true
     if (doSpecialPack && AccountEligibility_SpecialPackAvailable(accountMeta))
+        return true
+    if (doMonthlyShopHG && AccountEligibility_MonthlyShopHGAvailable(accountMeta))
         return true
 
     return false
@@ -1023,6 +1049,27 @@ UpdateSavedXml(xmlPath) {
         count++
     }
 
+}
+
+AccountManager_CarddbSupportsClaimMonthlyShopHG(helperPath) {
+    static cachedPath := "", cachedSupported := false
+    if (helperPath = "" || !FileExist(helperPath))
+        return false
+    if (helperPath = cachedPath)
+        return cachedSupported
+
+    tmpOut := A_Temp . "\carddb_help_mshg_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    FileDelete, %tmpOut%
+    cmd := """" . helperPath . """ schedule-accounts --help > """ . tmpOut . """ 2>&1"
+    RunWait, %A_ComSpec% /c "%cmd%",, Hide UseErrorLevel
+    outText := ""
+    if (FileExist(tmpOut)) {
+        FileRead, outText, *P65001 %tmpOut%
+        FileDelete, %tmpOut%
+    }
+    cachedPath := helperPath
+    cachedSupported := (InStr(outText, "--claim-monthly-shop-hg") > 0)
+    return cachedSupported
 }
 
 AccountManager_CarddbSupportsClaimSpecialPack(helperPath) {
@@ -1138,6 +1185,8 @@ CreateAccountList(instance) {
         command .= " --s4t-enabled"
     if (botConfig.get("claimSpecialPack") && AccountManager_CarddbSupportsClaimSpecialPack(helperPath))
         command .= " --claim-special-pack"
+    if (botConfig.get("claimMonthlyShopHG") && AccountManager_CarddbSupportsClaimMonthlyShopHG(helperPath))
+        command .= " --claim-monthly-shop-hg"
     if (botConfig.get("spendHourGlass"))
         command .= " --spend-hourglass"
     if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))

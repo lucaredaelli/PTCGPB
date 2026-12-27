@@ -89,6 +89,7 @@ global g_ageRewardsWonder := 1
 global g_ageRewardsSpecial := 1
 global g_ageRewardsGift := 1
 global g_ageRewardsShine := 0
+global g_ageRewardsShopHG := 0
 global g_ageInstSortCol := 0
 global g_ageInstSortDir := 1
 global g_ageAcctSortCol := 4
@@ -2392,6 +2393,7 @@ Cockpit_AgeEnsureGui() {
     g_ageRewardsSpecial := (botConfig.get("claimSpecialMissions") + 0) ? 1 : 0
     g_ageRewardsGift := (botConfig.get("receiveGift") + 0) ? 1 : 0
     g_ageRewardsShine := ((botConfig.get("ocrShinedust") + 0)) ? 1 : 0
+    g_ageRewardsShopHG := (botConfig.get("claimMonthlyShopHG") + 0) ? 1 : 0
 
     Gui, Font, s15 c%THEME_ACCENT% Bold, %THEME_FONT%
     Gui, Add, Text, x14 y8 w260 h28 Background%THEME_BG%, Injection Queue
@@ -2406,14 +2408,16 @@ Cockpit_AgeEnsureGui() {
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, Button, x570 y10 w100 h22 gCockpit_AgeRefreshClick, Refresh now
     Gui, Font, s7 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, Checkbox, x412 y35 w64 h18 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
-    Gui, Add, Checkbox, x480 y35 w60 h18 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
-    Gui, Add, Checkbox, x544 y35 w46 h18 vAgeRwGift gCockpit_AgeEvalChanged, Gift
-    Gui, Add, Checkbox, x594 y35 w78 h18 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
+    Gui, Add, Checkbox, x344 y35 w64 h18 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
+    Gui, Add, Checkbox, x412 y35 w60 h18 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
+    Gui, Add, Checkbox, x476 y35 w46 h18 vAgeRwGift gCockpit_AgeEvalChanged, Gift
+    Gui, Add, Checkbox, x526 y35 w72 h18 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
+    Gui, Add, Checkbox, x602 y35 w68 h18 vAgeRwShopHG gCockpit_AgeEvalChanged, Shop HG
     GuiControl, CockpitAge:, AgeRwWonder, %g_ageRewardsWonder%
     GuiControl, CockpitAge:, AgeRwSpecial, %g_ageRewardsSpecial%
     GuiControl, CockpitAge:, AgeRwGift, %g_ageRewardsGift%
     GuiControl, CockpitAge:, AgeRwShine, %g_ageRewardsShine%
+    GuiControl, CockpitAge:, AgeRwShopHG, %g_ageRewardsShopHG%
 
     Gui, Add, Progress, x10 y56 w660 h1 c22262E Background22262E Disabled, 100
 
@@ -2662,6 +2666,45 @@ Cockpit_AgeRefresh() {
     GuiControl, CockpitAge:, AgeStatusLbl, % "Mode: " . method . " | Updated: " . upd . " | Total: " . gTotal . " | Injectable: " . gReady . " | Cooling: " . gWait
 }
 
+Cockpit_AgeCurrentShopMonthUTC() {
+    utc := A_NowUTC
+    utc += -6, Hours
+    return SubStr(utc, 1, 6)
+}
+
+Cockpit_AgeMonthlyShopHGAvailable(jsonText) {
+    curMonth := Cockpit_AgeCurrentShopMonthUTC()
+    m := RegExMatch(jsonText, "s)""monthlyShopPackMonth""\s*:\s*""([0-9]{6})""", mm) ? mm1 : ""
+    if (m = curMonth)
+        return false
+    col1 := RegExMatch(jsonText, "s)""monthlyShopCol1Month""\s*:\s*""([0-9]{6})""", cm) ? cm1 : ""
+    minTickets := (col1 = curMonth) ? 18 : 2
+    if (RegExMatch(jsonText, "s)""shopTickets""\s*:\s*(-?[0-9]+)", tm)) {
+        tickets := tm1 + 0
+        if (tickets >= 0 && tickets < minTickets)
+            return false
+    }
+    return true
+}
+
+Cockpit_AgeRemainingSecondsToMonthlyShopReset() {
+    utc := A_NowUTC
+    utc += -6, Hours
+    y := SubStr(utc, 1, 4) + 0
+    mo := SubStr(utc, 5, 2) + 0
+    mo++
+    if (mo > 12) {
+        mo := 1
+        y++
+    }
+    nextResetUTC := Format("{:04}{:02}01060000", y, mo)
+    sec := nextResetUTC
+    EnvSub, sec, %A_NowUTC%, Seconds
+    if (sec < 0)
+        sec := 0
+    return sec
+}
+
 Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts) {
     if (method = "Create Bots (13P)")
         return false
@@ -2671,8 +2714,9 @@ Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts) {
         doSpecial := rewardsOpts.doSpecial ? true : false
         doGift := rewardsOpts.doGift ? true : false
         doShine := rewardsOpts.doShine ? true : false
+        doShopHG := rewardsOpts.doShopHG ? true : false
 
-        if (!doWonderpick && !doSpecial && !doGift && !doShine)
+        if (!doWonderpick && !doSpecial && !doGift && !doShine && !doShopHG)
             return !Cockpit_AgeWasAfterDailyReset(lastLoggedIn)
 
         if (doWonderpick && Cockpit_AgeFlagExpired(jsonText, "W", 24))
@@ -2682,6 +2726,8 @@ Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts) {
         if (doGift && !Cockpit_AgeFlagSet(jsonText, "R"))
             return true
         if (doShine && Cockpit_AgeHoursSince(Cockpit_AgeShinedustLastUpdated(jsonText)) >= 24)
+            return true
+        if (doShopHG && Cockpit_AgeMonthlyShopHGAvailable(jsonText))
             return true
         return false
     }
@@ -2812,11 +2858,12 @@ Cockpit_AgeResolveEvalMethod() {
 }
 
 Cockpit_AgeGetRewardsOptions() {
-    global g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine
+    global g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine, g_ageRewardsShopHG
     return { "doWonderpick": (g_ageRewardsWonder + 0) ? true : false
         , "doSpecial": (g_ageRewardsSpecial + 0) ? true : false
         , "doGift": (g_ageRewardsGift + 0) ? true : false
-        , "doShine": (g_ageRewardsShine + 0) ? true : false }
+        , "doShine": (g_ageRewardsShine + 0) ? true : false
+        , "doShopHG": (g_ageRewardsShopHG + 0) ? true : false }
 }
 
 Cockpit_AgeUpdateRewardsOptionsVisibility(method) {
@@ -2826,6 +2873,7 @@ Cockpit_AgeUpdateRewardsOptionsVisibility(method) {
     GuiControl, CockpitAge:%action%, AgeRwSpecial
     GuiControl, CockpitAge:%action%, AgeRwGift
     GuiControl, CockpitAge:%action%, AgeRwShine
+    GuiControl, CockpitAge:%action%, AgeRwShopHG
 }
 
 Cockpit_AgeRowMatchesFilters(row) {
@@ -2850,6 +2898,7 @@ Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewards
         doSpecial := rewardsOpts.doSpecial ? true : false
         doGift := rewardsOpts.doGift ? true : false
         doShine := rewardsOpts.doShine ? true : false
+        doShopHG := rewardsOpts.doShopHG ? true : false
 
         candidates := []
         if (doWonderpick && Cockpit_AgeFlagSet(jsonText, "W"))
@@ -2861,7 +2910,7 @@ Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewards
         if (doShine)
             candidates.Push(Cockpit_AgeShinedustLastUpdated(jsonText))
 
-        if (!doWonderpick && !doSpecial && !doGift && !doShine)
+        if (!doWonderpick && !doSpecial && !doGift && !doShine && !doShopHG)
             return Cockpit_AgeRemainingToDailyReset(lastLoggedIn)
 
         maxRemaining := 0
@@ -2872,6 +2921,11 @@ Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewards
             remaining := Cockpit_AgeRemainingSecondsFromTimestamp(ts, 24)
             if (remaining > maxRemaining)
                 maxRemaining := remaining
+        }
+        if (doShopHG) {
+            shopRem := Cockpit_AgeRemainingSecondsToMonthlyShopReset()
+            if (shopRem > maxRemaining)
+                maxRemaining := shopRem
         }
         return Metrics_FormatDurationHMSecs(maxRemaining)
     }
@@ -2937,14 +2991,15 @@ Cockpit_AgeRemainingToDailyReset(lastLoggedIn) {
 }
 
 Cockpit_AgeEvalChanged:
-    global AgeEvalMode, AgeRwWonder, AgeRwSpecial, AgeRwGift, AgeRwShine
-        , g_ageEvalMode, g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine
+    global AgeEvalMode, AgeRwWonder, AgeRwSpecial, AgeRwGift, AgeRwShine, AgeRwShopHG
+        , g_ageEvalMode, g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine, g_ageRewardsShopHG
     Gui, CockpitAge:Submit, NoHide
     g_ageEvalMode := AgeEvalMode
     g_ageRewardsWonder := (AgeRwWonder + 0) ? 1 : 0
     g_ageRewardsSpecial := (AgeRwSpecial + 0) ? 1 : 0
     g_ageRewardsGift := (AgeRwGift + 0) ? 1 : 0
     g_ageRewardsShine := (AgeRwShine + 0) ? 1 : 0
+    g_ageRewardsShopHG := (AgeRwShopHG + 0) ? 1 : 0
     Cockpit_AgeRefresh()
 return
 
