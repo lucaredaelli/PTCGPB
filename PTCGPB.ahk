@@ -4428,8 +4428,7 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
     }
 
     MsgBox, 262208, Downloading..., % "Downloading " . latestVersion . "..."
-    URLDownloadToFile, %zipDownloadURL%, %zipPath%
-    if (ErrorLevel) {
+    if (!DownloadBinaryFile(zipDownloadURL, zipPath)) {
         FileRemoveDir, %tempRoot%, 1
         MsgBox, 0x40010, Version Manager, Download failed.
         return false
@@ -4486,7 +4485,7 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
 
     if (!StopUpdateHelperPrograms()) {
         FileRemoveDir, %tempRoot%, 1
-        MsgBox, 0x40010, Version Manager, Could not stop carddb.exe or cardimage.exe. Close the helper programs and try the update again.
+        MsgBox, 0x40010, Version Manager, Could not stop helper programs (carddb, cardimage, RegionCapDaemon, OcrBroker). Close the helper programs and try the update again.
         return false
     }
 
@@ -4500,9 +4499,10 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
     }
 
     if (isManagedBundle && !RemoveObsoleteManagedFiles(oldManagedFiles, newManagedFiles, scriptFolder)) {
-        RollbackManagedUpdate(newManagedFiles, oldManagedFiles, scriptFolder, backupFolder)
+        rollbackOk := RollbackManagedUpdate(newManagedFiles, oldManagedFiles, scriptFolder, backupFolder)
         FileRemoveDir, %tempRoot%, 1
-        MsgBox, 0x40010, Version Manager, % "Could not remove an obsolete application file. No new files were installed.`n`nBackup: " . backupFolder
+        rbMsg := rollbackOk ? "" : "`n`nWARNING: Automatic rollback reported errors. Restore manually from backup."
+        MsgBox, 0x40010, Version Manager, % "Could not remove an obsolete application file. No new files were installed." . rbMsg . "`n`nBackup: " . backupFolder
         return false
     }
 
@@ -4510,9 +4510,12 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
         ? InstallManagedReleaseFiles(extractedFolder, scriptFolder, newManagedFiles)
         : MoveFilesRecursively(extractedFolder, scriptFolder))
     if (!installSucceeded) {
-        if (isManagedBundle)
-            RollbackManagedUpdate(newManagedFiles, oldManagedFiles, scriptFolder, backupFolder)
-        MsgBox, 0x40010, Version Manager, % "Some update files could not be installed.`n`nBackup: " . backupFolder
+        rollbackOk := isManagedBundle
+            ? RollbackManagedUpdate(newManagedFiles, oldManagedFiles, scriptFolder, backupFolder)
+            : RollbackManagedUpdate("", "", scriptFolder, backupFolder)
+        FileRemoveDir, %tempRoot%, 1
+        rbMsg := rollbackOk ? "" : "`n`nWARNING: Automatic rollback reported errors. Restore manually from backup."
+        MsgBox, 0x40010, Version Manager, % "Some update files could not be installed." . rbMsg . "`n`nBackup: " . backupFolder
         return false
     }
 
@@ -4522,8 +4525,56 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
     return true
 }
 
+DownloadBinaryFile(url, destPath) {
+    tmpPath := destPath . "." . DllCall("GetCurrentProcessId", "UInt") . "." . A_TickCount . ".tmp"
+    try {
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        whr.SetTimeouts(10000, 10000, 30000, 120000)
+        if (proxyEnabled && proxyServer != "")
+            whr.SetProxy(2, proxyServer)
+        whr.Open("GET", url, true)
+        whr.SetRequestHeader("User-Agent", "PTCGPB-Updater")
+        whr.Send()
+        if (!whr.WaitForResponse(120))
+            return false
+        if ((whr.Status + 0) != 200)
+            return false
+        stream := ComObjCreate("ADODB.Stream")
+        stream.Type := 1
+        stream.Open()
+        stream.Write(whr.ResponseBody)
+        stream.SaveToFile(tmpPath, 2)
+        stream.Close()
+    } catch {
+        if (FileExist(tmpPath))
+            FileDelete, %tmpPath%
+        return false
+    }
+    FileGetSize, dlSize, %tmpPath%
+    if (!FileExist(tmpPath) || dlSize <= 0) {
+        if (FileExist(tmpPath))
+            FileDelete, %tmpPath%
+        return false
+    }
+    Loop, 10 {
+        FileMove, %tmpPath%, %destPath%, 1
+        if (!ErrorLevel)
+            return true
+        Sleep, % (20 * A_Index)
+    }
+    if (FileExist(tmpPath))
+        FileDelete, %tmpPath%
+    return false
+}
+
 StopUpdateHelperPrograms() {
-    helperNames := ["carddb.exe", "cardimage.exe"]
+    if (killFn := Func("KillAllScripts"))
+        killFn.Call()
+    if (stopDashFn := Func("StopCardDashboardServer"))
+        stopDashFn.Call()
+    helperNames := ["carddb.exe", "cardimage.exe", "RegionCapDaemon.exe", "OcrBroker.exe"]
     for _, helperName in helperNames {
         deadline := A_TickCount + 5000
         Loop {
@@ -4590,7 +4641,7 @@ MoveFilesRecursively(srcFolder, destFolder) {
 
         destPath := destFolder . "\" . relativePath
 
-        if (A_LoopIsDir)
+        if (InStr(A_LoopFileAttrib, "D"))
             FileCreateDir, % destPath
         else {
             if ((relativePath = "ids.txt" && FileExist(destPath))
@@ -4612,7 +4663,7 @@ BackupFilesBeingReplaced(srcFolder, destFolder, backupFolder) {
     copiedAny := false
     Loop, Files, % srcFolder . "\*", R
     {
-        if (A_LoopIsDir)
+        if (InStr(A_LoopFileAttrib, "D"))
             continue
         relativePath := SubStr(A_LoopFileFullPath, StrLen(srcFolder) + 2)
         existingPath := destFolder . "\" . relativePath
@@ -4674,7 +4725,35 @@ ValidateManagedFileSet(bundleFolder, listPath) {
             return false
         fileCount++
     }
-    return (fileCount > 0)
+    if (fileCount <= 0)
+        return false
+    return VerifyManagedManifestHashes(bundleFolder)
+}
+
+VerifyManagedManifestHashes(bundleFolder) {
+    manifestPath := bundleFolder . "\update-manifest.json"
+    if (!FileExist(manifestPath))
+        return false
+    powerShellPath := A_WinDir . "\System32\WindowsPowerShell\v1.0\powershell.exe"
+    escRoot := StrReplace(bundleFolder, "'", "''")
+    escManifest := StrReplace(manifestPath, "'", "''")
+    psScript := "$ErrorActionPreference='Stop'; "
+        . "$root='" . escRoot . "'; "
+        . "$m=Get-Content -LiteralPath '" . escManifest . "' -Raw | ConvertFrom-Json; "
+        . "if (-not $m.files -or $m.files.Count -eq 0) { exit 2 }; "
+        . "foreach ($f in $m.files) { "
+        . "$rel=($f.path -replace '/','\').Trim(); "
+        . "if (-not $rel -or $rel.StartsWith('\') -or $rel.Contains(':') -or $rel -match '(^|\\)\.\.(\\|$)') { exit 3 }; "
+        . "$full=Join-Path $root $rel; "
+        . "if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { exit 4 }; "
+        . "$exp=([string]$f.sha256).Trim().ToLowerInvariant(); "
+        . "if ($exp.Length -ne 64) { exit 5 }; "
+        . "$act=(Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant(); "
+        . "if ($act -ne $exp) { exit 6 } "
+        . "}; exit 0"
+    command := """" . powerShellPath . """ -NoProfile -NonInteractive -Command """ . psScript . """"
+    RunWait, %command%,, Hide UseErrorLevel
+    return (ErrorLevel = 0)
 }
 
 InstallManagedReleaseFiles(srcFolder, destFolder, managedFiles) {
@@ -4705,16 +4784,20 @@ IsSafeManagedRelativePath(relativePath) {
 
     StringLower, lowered, normalized
     if (lowered = "settings.ini" || lowered = "ids.txt" || lowered = "discord.txt"
-        || lowered = "vip_ids.txt" || lowered = "manual_vip_ids.txt" || lowered = "showcase_ids.txt")
+        || lowered = "vip_ids.txt" || lowered = "manual_vip_ids.txt" || lowered = "showcase_ids.txt"
+        || lowered = "battlemanager.ini" || lowered = "accounts\injectaccount.ini"
+        || lowered = "accounts\extractaccount.ini" || lowered = "accounts\cards\wishlist.json")
         return false
 
     if (lowered = "accounts\saved\1\readme.md" || lowered = "specialevents\events\.gitkeep")
         return true
 
-    protectedPrefixes := ["backups\", "logs\", "screenshots\", "accounts\saved\"
-        , "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
-        , "accounts\cards\accounts\", "accounts\cards\collections\"
-        , "specialevents\events\", "specialevents\pastevents\"]
+    protectedPrefixes := ["backups\", "logs\", "screenshots\", "config\", "runtime\", "cache\"
+        , "accounts\saved\", "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
+        , "accounts\sorted\", "accounts\cards\accounts\", "accounts\cards\collections\"
+        , "accounts\cards\share\", "accounts\cards\snapshots\", "accounts\cards\database_cache\"
+        , "specialevents\events\", "specialevents\pastevents\"
+        , "mainbattles\runs\", "mainbattles\data\"]
     for _, prefix in protectedPrefixes {
         if (SubStr(lowered, 1, StrLen(prefix)) = prefix)
             return false
@@ -4773,7 +4856,7 @@ RollbackManagedUpdate(newFiles, oldFiles, installFolder, backupFolder) {
 
     Loop, Files, % backupFolder . "\*", R
     {
-        if (A_LoopIsDir)
+        if (InStr(A_LoopFileAttrib, "D"))
             continue
         relativePath := SubStr(A_LoopFileFullPath, StrLen(backupFolder) + 2)
         restorePath := installFolder . "\" . relativePath
