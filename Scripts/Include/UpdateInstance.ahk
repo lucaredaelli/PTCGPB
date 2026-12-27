@@ -5,10 +5,11 @@ SetBatchLines, -1
 
 ;-------------------------------------------------------------------------------
 ; UpdateInstance.ahk - Standalone tool to manage MuMu instances
-;   - lists all existing MuMu instances and starts/stops them
+;   - lists all existing MuMu instances and starts/stops/clones/renames/deletes them
+;   - applies default optimal bot settings to existing or cloned instances
 ;   - adds a new empty instance, applies the default settings for its Android version
 ;     and installs an apk from the apks folder
-;   - updates the apk on running instances (apks come from the apks folder)
+;   - selects outdated running instances and updates APKs (auto-booting stopped targets)
 ;-------------------------------------------------------------------------------
 
 #Include %A_ScriptDir%\Config.ahk
@@ -26,13 +27,15 @@ SplitPath, scriptsDir, , repoDir
 global apkFolder := repoDir . "\apks"
 FileCreateDir, %apkFolder%
 
-; Set while the apks folder holds no apk; the GUI is disabled meanwhile.
+; Set while the apks folder holds no apk; only Add/Update/Select Outdated are disabled.
 global apksMissing := false
 
 ; The game whose installed version is shown; cached per instance index as {version, tick}.
 global gamePackage := "jp.pokemon.pokemontcgp"
 global appVersions := {}
 global versionCacheMs := 30000
+global g_pendingRefresh := false
+global g_statusHoldUntilTick := 0
 
 if (getMuMuFolder() = "")
     ExitApp
@@ -46,20 +49,33 @@ return
 ;-------------------------------------------------------------------------------
 
 BuildMainGui() {
-    global InstanceList, ToggleButton, UpdateApkButton, RefreshButton, AddButton, hInstLV
+    global InstanceList, ToggleButton, RefreshButton, CloneButton, RenameButton, DeleteButton
+        , AddButton, UpdateApkButton, SelectOutdatedButton, ApplySettingsButton, StatusText, hInstLV
     Gui, Main:New, , MuMu Instance Manager
     Gui, Main:Color, 0B0C0E, 15171B
     Gui, Main:Font, s9 Norm cWhite, Segoe UI
-    Gui, Main:Add, ListView, vInstanceList +HwndhInstLV gOnListEvent w520 h300 NoSortHdr -E0x200 +Border Background15171B cE8E8E8, Index|Name|Android Version|Status|App Version
-    Gui, Main:Add, Button, vToggleButton gOnToggleInstance Disabled w122 h26 BackgroundTrans, Start
-    Gui, Main:Add, Button, vRefreshButton gOnRefresh x+10 w122 h26 BackgroundTrans, Refresh
-    Gui, Main:Add, Button, vAddButton gOnAddInstance x+10 w122 h26 BackgroundTrans, Add Instance
-    Gui, Main:Add, Button, vUpdateApkButton gOnUpdateApk Disabled x+10 w124 h26 BackgroundTrans, Update APK
-    Gui, Main:Add, StatusBar
+    Gui, Main:Add, ListView, vInstanceList +HwndhInstLV gOnListEvent w560 h310 NoSortHdr -E0x200 +Border Background15171B cE8E8E8, Index|Name|Android Version|Status|App Version
+    Gui, Main:Add, Button, vToggleButton gOnToggleInstance Disabled xm y+8 w104 h26 BackgroundTrans, Start
+    Gui, Main:Add, Button, vRefreshButton gOnRefresh x+10 w104 h26 BackgroundTrans, Refresh
+    Gui, Main:Add, Button, vCloneButton gOnCloneInstance Disabled x+10 w104 h26 BackgroundTrans, Clone...
+    Gui, Main:Add, Button, vRenameButton gOnRenameInstance Disabled x+10 w104 h26 BackgroundTrans, Rename
+    Gui, Main:Add, Button, vDeleteButton gOnDeleteInstance Disabled x+10 w104 h26 BackgroundTrans, Delete
+    Gui, Main:Add, Button, vAddButton gOnAddInstance xm y+6 w132 h26 BackgroundTrans, Add Instance
+    Gui, Main:Add, Button, vUpdateApkButton gOnUpdateApk Disabled x+10 w132 h26 BackgroundTrans, Update APK
+    Gui, Main:Add, Button, vSelectOutdatedButton gOnSelectOutdated x+10 w132 h26 BackgroundTrans, Select Outdated
+    Gui, Main:Add, Button, vApplySettingsButton gOnApplySettings Disabled x+10 w134 h26 BackgroundTrans, Apply Bot Settings
+    Gui, Main:Add, Progress, xm y+8 w560 h1 Background22262E c22262E Disabled, 100
+    Gui, Main:Font, s8 Norm c95A1A8, Segoe UI
+    Gui, Main:Add, Text, vStatusText xm y+6 w560 h18 Background0B0C0E, Loading instances...
+    Gui, Main:Font, s9 Norm cWhite, Segoe UI
     Ui_ApplyDarkTheme("Main")
     Gui, Main:Show
     Ui_LockListViewHeader(hInstLV)
     SetTimer, OnRefresh, 5000
+}
+
+SetStatus(text) {
+    GuiControl, Main:, StatusText, %text%
 }
 
 MainGuiClose:
@@ -80,25 +96,153 @@ OnToggleInstance:
     ToggleSelectedInstance()
 return
 
+OnCloneInstance:
+    targets := GetSelectedInstances()
+    if (targets.Length() != 1)
+        return
+    cloneSource := targets[1]
+    Gui, Cln:New, +OwnerMain +ToolWindow, Clone Instance
+    Gui, Cln:Color, 0B0C0E, 15171B
+    Gui, Cln:Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, Cln:Add, Text, w280, % "Source: " . cloneSource.name . "  (index " . cloneSource.index . ", Android " . cloneSource.android . ")"
+    if (cloneSource.status != "Stopped") {
+        Gui, Cln:Font, s8 Norm cF5B942, Segoe UI
+        Gui, Cln:Add, Text, w280 y+4, Note: source is running. Cloning works best while stopped.
+        Gui, Cln:Font, s9 Norm cD8DEE9, Segoe UI
+    }
+    Gui, Cln:Add, Text, y+10, Number of clones (1-20):
+    Gui, Cln:Font, s9 Norm cWhite, Segoe UI
+    Gui, Cln:Add, Edit, vClnCount w80 Background15171B cWhite Number, 1
+    Gui, Cln:Add, UpDown, Range1-20, 1
+    Gui, Cln:Add, Checkbox, vClnApplySettings Checked y+10 w280 cD8DEE9, Apply Bot Settings to cloned instances
+    Gui, Cln:Font, s9 Bold cWhite, Segoe UI
+    Gui, Cln:Add, Button, gOnCloneConfirm Default xm y+14 w130 h28 BackgroundTrans, Clone
+    Gui, Cln:Font, s9 Norm cWhite, Segoe UI
+    Gui, Cln:Add, Button, gClnGuiClose x+20 w130 h28 BackgroundTrans, Cancel
+    Gui, Main:+Disabled
+    SetTimer, OnRefresh, Off
+    Ui_ApplyDarkTheme("Cln")
+    Gui, Cln:Show
+return
+
+ClnGuiClose:
+ClnGuiEscape:
+    Gui, Main:-Disabled
+    Gui, Cln:Destroy
+    Gui, Main:Show
+    SetTimer, OnRefresh, 5000
+return
+
+OnCloneConfirm:
+    Gui, Cln:Submit, NoHide
+    cloneCount := ClnCount + 0
+    applySettings := ClnApplySettings ? true : false
+    Gui, Main:-Disabled
+    Gui, Cln:Destroy
+    Gui, Main:Show
+    SetTimer, OnRefresh, 5000
+    if (cloneCount < 1 || cloneCount > 20) {
+        MsgBox, 48, Clone Instance, Please enter a number between 1 and 20.
+        return
+    }
+    CloneInstances(cloneSource, cloneCount, applySettings)
+return
+
+OnRenameInstance:
+    targets := GetSelectedInstances()
+    if (targets.Length() != 1)
+        return
+    renameTarget := targets[1]
+    Gui, Ren:New, +OwnerMain +ToolWindow, Rename Instance
+    Gui, Ren:Color, 0B0C0E, 15171B
+    Gui, Ren:Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, Ren:Add, Text, w260, % "Rename instance index " . renameTarget.index . ":"
+    Gui, Ren:Font, s9 Norm cWhite, Segoe UI
+    Gui, Ren:Add, Edit, vRenName w260 Background15171B cWhite, % renameTarget.name
+    Gui, Ren:Font, s9 Bold cWhite, Segoe UI
+    Gui, Ren:Add, Button, gOnRenameConfirm Default xm y+12 w120 h28 BackgroundTrans, Rename
+    Gui, Ren:Font, s9 Norm cWhite, Segoe UI
+    Gui, Ren:Add, Button, gRenGuiClose x+20 w120 h28 BackgroundTrans, Cancel
+    Gui, Main:+Disabled
+    SetTimer, OnRefresh, Off
+    Ui_ApplyDarkTheme("Ren")
+    Gui, Ren:Show
+return
+
+RenGuiClose:
+RenGuiEscape:
+    Gui, Main:-Disabled
+    Gui, Ren:Destroy
+    Gui, Main:Show
+    SetTimer, OnRefresh, 5000
+return
+
+OnRenameConfirm:
+    Gui, Ren:Submit, NoHide
+    newName := Trim(RenName)
+    Gui, Main:-Disabled
+    Gui, Ren:Destroy
+    Gui, Main:Show
+    SetTimer, OnRefresh, 5000
+    if (newName = "") {
+        MsgBox, 48, Rename Instance, Please enter a name.
+        return
+    }
+    if (newName = renameTarget.name)
+        return
+    for _, inst in GetInstances() {
+        if (inst.name = newName && inst.index != renameTarget.index) {
+            MsgBox, 48, Rename Instance, An instance named "%newName%" already exists.
+            return
+        }
+    }
+    SetStatus("Renaming """ . renameTarget.name . """ to """ . newName . """...")
+    out := MuMuManagerCommand("rename -v " . MuMuQuoteArg(renameTarget.index) . " -n " . MuMuQuoteArg(newName), true)
+    if (InStr(out, """errcode""") && !RegExMatch(out, """errcode""\s*:\s*0\b"))
+        MsgBox, 48, Rename Instance, % "Rename failed:`n" . out
+    g_statusHoldUntilTick := 0
+    RefreshInstanceList()
+return
+
+OnDeleteInstance:
+    DeleteSelectedInstances()
+return
+
+OnSelectOutdated:
+    SelectOutdatedInstances()
+return
+
+OnApplySettings:
+    ApplySettingsToSelectedInstances()
+return
+
 OnUpdateApk:
     updateTargets := GetSelectedInstances()
     apkList := GetApks()
     if (updateTargets.Length() = 0 || apkList.Length() = 0)
         return
     targetNames := ""
-    for _, target in updateTargets
+    stoppedCount := 0
+    for _, target in updateTargets {
         targetNames .= (targetNames = "" ? "" : ", ") . target.name
+        if (target.status != "Running")
+            stoppedCount++
+    }
+    dlgText := "Update the APK on " . updateTargets.Length() . " instance(s) (data is kept):`n" . targetNames
+    if (stoppedCount > 0)
+        dlgText .= "`n`n" . stoppedCount . " stopped/starting instance(s) will be booted automatically first."
     Gui, Upd:New, +OwnerMain +ToolWindow, Update APK
     Gui, Upd:Color, 0B0C0E, 15171B
     Gui, Upd:Font, s9 Norm cD8DEE9, Segoe UI
-    Gui, Upd:Add, Text, w260, % "Update the APK on " . updateTargets.Length() . " instance(s) (data is kept):`n" . targetNames
+    Gui, Upd:Add, Text, w280, % dlgText
     Gui, Upd:Font, s9 Norm cWhite, Segoe UI
-    Gui, Upd:Add, DropDownList, vUpdApk Choose1 AltSubmit w260 Background15171B cWhite, % ApkDropDownItems(apkList)
+    Gui, Upd:Add, DropDownList, vUpdApk Choose1 AltSubmit w280 Background15171B cWhite, % ApkDropDownItems(apkList)
     Gui, Upd:Font, s9 Bold cWhite, Segoe UI
-    Gui, Upd:Add, Button, gOnUpdateConfirm Default w120 h28 BackgroundTrans, Update
+    Gui, Upd:Add, Button, gOnUpdateConfirm Default xm y+12 w130 h28 BackgroundTrans, Update
     Gui, Upd:Font, s9 Norm cWhite, Segoe UI
-    Gui, Upd:Add, Button, gUpdGuiClose x+20 w120 h28 BackgroundTrans, Cancel
+    Gui, Upd:Add, Button, gUpdGuiClose x+20 w130 h28 BackgroundTrans, Cancel
     Gui, Main:+Disabled
+    SetTimer, OnRefresh, Off
     Ui_ApplyDarkTheme("Upd")
     Gui, Upd:Show
 return
@@ -108,6 +252,7 @@ UpdGuiEscape:
     Gui, Main:-Disabled
     Gui, Upd:Destroy
     Gui, Main:Show
+    SetTimer, OnRefresh, 5000
 return
 
 OnUpdateConfirm:
@@ -116,6 +261,7 @@ OnUpdateConfirm:
     Gui, Main:-Disabled
     Gui, Upd:Destroy
     Gui, Main:Show
+    SetTimer, OnRefresh, 5000
     UpdateApks(updateTargets, updateApkPath)
 return
 
@@ -142,6 +288,7 @@ OnAddInstance:
     Gui, Add:Font, s9 Norm cWhite, Segoe UI
     Gui, Add, Button, gAddGuiClose x+20 w120 h28 BackgroundTrans, Cancel
     Gui, Main:+Disabled
+    SetTimer, OnRefresh, Off
     Ui_ApplyDarkTheme("Add")
     Gui, Add:Show
 return
@@ -151,6 +298,7 @@ AddGuiEscape:
     Gui, Main:-Disabled
     Gui, Add:Destroy
     Gui, Main:Show
+    SetTimer, OnRefresh, 5000
 return
 
 OnAddConfirm:
@@ -161,6 +309,7 @@ OnAddConfirm:
     Gui, Main:-Disabled
     Gui, Add:Destroy
     Gui, Main:Show
+    SetTimer, OnRefresh, 5000
     if (newName = "") {
         MsgBox, 48, Add Instance, Please enter a name for the new instance.
         return
@@ -216,28 +365,99 @@ GetAppVersion(index) {
     return version
 }
 
-RefreshInstanceList() {
-    global hInstLV
-    CheckApkFolder()
-    instances := GetInstances()
-    Gui, Main:Default
-    selected := {}
-    for _, target in GetSelectedInstances()
-        selected[target.index] := true
-    GuiControl, Main:-Redraw, InstanceList
-    LV_Delete()
-    for _, instance in instances {
-        status := instance.running ? "Running" : (instance.processStarted ? "Starting" : "Stopped")
-        version := instance.running ? GetAppVersion(instance.index) : ""
-        LV_Add(selected.HasKey(instance.index) ? "Select" : "", instance.index, instance.name, instance.android, status, version)
+; Fetches installed game versions for all running instances whose cache expired,
+; using a single batched MuMuManager call (~1.5s for 11 VMs vs ~25s individually).
+GetAppVersionsBatch(instances) {
+    global appVersions, versionCacheMs, gamePackage
+    now := A_TickCount
+    needIndexes := []
+    for _, inst in instances {
+        if (!inst.running)
+            continue
+        if (appVersions.HasKey(inst.index) && now - appVersions[inst.index].tick < versionCacheMs)
+            continue
+        needIndexes.Push(inst.index)
     }
-    Ui_FitListViewCols(hInstLV, [0, 0, 108, 76, 94], 2)
-    GuiControl, Main:+Redraw, InstanceList
-    SB_SetText(instances.Length() . " instance(s)")
-    UpdateToggleButton()
+    if (needIndexes.Length() = 0)
+        return
+    if (needIndexes.Length() = 1) {
+        GetAppVersion(needIndexes[1])
+        return
+    }
+    csv := ""
+    for _, idx in needIndexes
+        csv .= (csv = "" ? "" : ",") . idx
+    output := MuMuManagerCommand("control -v " . MuMuQuoteArg(csv) . " app info -i " . gamePackage, true)
+    if (output = "")
+        return
+    ; Split top-level "<idx>": { blocks (2-space indent in MuMuManager JSON output).
+    starts := []
+    pos := 1
+    while (p := RegExMatch(output, "m)^ {0,2}""(\d+)""\s*:\s*\{", m, pos)) {
+        starts.Push({idx: m1, pos: p})
+        pos := p + StrLen(m)
+    }
+    parsedAny := false
+    for i, entry in starts {
+        endPos := (i < starts.Length()) ? starts[i + 1].pos : (StrLen(output) + 1)
+        slice := SubStr(output, entry.pos, endPos - entry.pos)
+        version := ""
+        if (RegExMatch(slice, "s)""" . gamePackage . """\s*:\s*\{[^}]*""version""\s*:\s*""([^""]*)""", vm))
+            version := vm1
+        appVersions[entry.idx] := {version: version, tick: now}
+        parsedAny := true
+    }
+    if (!parsedAny) {
+        for _, idx in needIndexes
+            GetAppVersion(idx)
+    }
 }
 
-; Returns the selected list rows as an array of {index, name, status} objects.
+RefreshInstanceList() {
+    global hInstLV, g_pendingRefresh, g_statusHoldUntilTick
+    static refreshing := false
+    if (refreshing) {
+        g_pendingRefresh := true
+        return
+    }
+    refreshing := true
+    SetTimer, OnRefresh, Off
+    try {
+        CheckApkFolder()
+        instances := GetInstances()
+        GetAppVersionsBatch(instances)
+        Gui, Main:Default
+        selected := {}
+        for _, target in GetSelectedInstances()
+            selected[target.index] := true
+        GuiControl, Main:-Redraw, InstanceList
+        LV_Delete()
+        for _, instance in instances {
+            status := instance.running ? "Running" : (instance.processStarted ? "Starting" : "Stopped")
+            version := (instance.running && appVersions.HasKey(instance.index)) ? appVersions[instance.index].version : ""
+            LV_Add(selected.HasKey(instance.index) ? "Select" : "", instance.index, instance.name, instance.android, status, version)
+        }
+        Ui_FitListViewCols(hInstLV, [52, 0, 114, 78, 96], 2)
+        GuiControl, Main:+Redraw, InstanceList
+        if (A_TickCount >= g_statusHoldUntilTick) {
+            sbMsg := instances.Length() . " instance(s)"
+            if (apksMissing)
+                sbMsg .= "  |  No APKs in apks\ (Add/Update disabled)"
+            SetStatus(sbMsg)
+        }
+        UpdateToggleButton()
+    } finally {
+        refreshing := false
+        if (g_pendingRefresh) {
+            g_pendingRefresh := false
+            RefreshInstanceList()
+        } else {
+            SetTimer, OnRefresh, 5000
+        }
+    }
+}
+
+; Returns the selected list rows as an array of {index, name, android, status, version} objects.
 GetSelectedInstances() {
     Gui, Main:Default
     targets := []
@@ -245,28 +465,24 @@ GetSelectedInstances() {
     while (row := LV_GetNext(row)) {
         LV_GetText(index, row, 1)
         LV_GetText(name, row, 2)
+        LV_GetText(android, row, 3)
         LV_GetText(status, row, 4)
-        targets.Push({index: index, name: name, status: status})
+        LV_GetText(version, row, 5)
+        targets.Push({index: index, name: name, android: android, status: status, version: version})
     }
     return targets
 }
 
-; Start/Stop applies to the whole selection when all selected instances are stopped
-; (Start) or none is (Stop); a mixed selection disables it. Update APK needs every
-; selected instance to be running (booted).
+; Enables/disables action buttons based on selection and APK availability.
+; Empty apks\ only disables APK-dependent actions (Add Instance, Update APK, Select Outdated).
 UpdateToggleButton() {
     global apksMissing
     Gui, Main:Default
-    if (apksMissing)
-        return
     targets := GetSelectedInstances()
     stopped := 0
-    running := 0
     for _, target in targets {
         if (target.status = "Stopped")
             stopped++
-        if (target.status = "Running")
-            running++
     }
 
     if (targets.Length() = 0 || (stopped > 0 && stopped < targets.Length()))
@@ -275,7 +491,19 @@ UpdateToggleButton() {
         GuiControl, Main:Enable, ToggleButton
     GuiControl, Main:, ToggleButton, % (stopped > 0 ? "Start" : "Stop")
 
-    if (targets.Length() > 0 && running = targets.Length())
+    singleAction := (targets.Length() = 1) ? "Enable" : "Disable"
+    GuiControl, Main:%singleAction%, CloneButton
+    GuiControl, Main:%singleAction%, RenameButton
+
+    anyAction := (targets.Length() > 0) ? "Enable" : "Disable"
+    GuiControl, Main:%anyAction%, DeleteButton
+    GuiControl, Main:%anyAction%, ApplySettingsButton
+
+    apkOnly := apksMissing ? "Disable" : "Enable"
+    GuiControl, Main:%apkOnly%, AddButton
+    GuiControl, Main:%apkOnly%, SelectOutdatedButton
+
+    if (!apksMissing && targets.Length() > 0)
         GuiControl, Main:Enable, UpdateApkButton
     else
         GuiControl, Main:Disable, UpdateApkButton
@@ -285,13 +513,14 @@ ToggleSelectedInstance() {
     targets := GetSelectedInstances()
     for _, target in targets {
         if (target.status = "Stopped") {
-            SB_SetText("Starting """ . target.name . """...")
+            SetStatus("Starting """ . target.name . """...")
             MuMuManagerCommand("control launch -v " . MuMuQuoteArg(target.index))
         } else {
-            SB_SetText("Stopping """ . target.name . """...")
+            SetStatus("Stopping """ . target.name . """...")
             MuMuManagerCommand("control shutdown -v " . MuMuQuoteArg(target.index))
         }
     }
+    g_statusHoldUntilTick := 0
     RefreshInstanceList()
 }
 
@@ -299,11 +528,11 @@ ToggleSelectedInstance() {
 SuggestInstanceName(instances) {
     used := {}
     for _, instance in instances
-        used[instance.name] := true
+        used["" . instance.name] := true
     n := 1
-    while (used.HasKey(n . ""))
+    while (used.HasKey("" . n))
         n++
-    return n . ""
+    return "" . n
 }
 
 ; Default settings for new instances, taken from the reference instances for each
@@ -432,25 +661,203 @@ IsModMenuApk(apkPath) {
     return InStr(apkName, "MODMENU") ? true : false
 }
 
-; Disables the whole GUI and tells the user where to put the apks while the apks
-; folder is empty; enables it again once an apk shows up.
+; Updates apksMissing flag without disabling the whole manager window.
+; APK-dependent buttons are toggled by UpdateToggleButton().
 CheckApkFolder() {
-    global apksMissing, apkFolder
-    hasApks := GetApks().Length() > 0
-    if (!hasApks && !apksMissing) {
-        apksMissing := true
-        SetGuiEnabled(false)
-        MsgBox, 48, Update Manager, Put your apks in folder [%apkFolder%] to use the update manager
-    } else if (hasApks && apksMissing) {
-        apksMissing := false
-        SetGuiEnabled(true)
-    }
+    global apksMissing
+    apksMissing := (GetApks().Length() = 0)
 }
 
-SetGuiEnabled(enabled) {
-    action := enabled ? "Enable" : "Disable"
-    for _, control in ["InstanceList", "RefreshButton", "AddButton", "ToggleButton", "UpdateApkButton"]
-        GuiControl, Main:%action%, %control%
+; Extracts a dotted version string (e.g. "1.8.1") from an APK filename or path.
+ExtractApkVersion(pathOrName) {
+    SplitPath, pathOrName, fileName
+    if (RegExMatch(fileName, "(\d+\.\d+\.\d+(?:\.\d+)?)", m))
+        return m1
+    if (RegExMatch(fileName, "(\d+\.\d+)", m))
+        return m1
+    return ""
+}
+
+; Compares two dot-separated numeric version strings. Returns -1, 0, or 1.
+CompareSemVer(v1, v2) {
+    p1 := StrSplit(Trim(v1), ".")
+    p2 := StrSplit(Trim(v2), ".")
+    maxLen := Max(p1.Length(), p2.Length())
+    Loop, %maxLen% {
+        a := (A_Index <= p1.Length() && p1[A_Index] != "") ? (p1[A_Index] + 0) : 0
+        b := (A_Index <= p2.Length() && p2[A_Index] != "") ? (p2[A_Index] + 0) : 0
+        if (a < b)
+            return -1
+        if (a > b)
+            return 1
+    }
+    return 0
+}
+
+; Writes GetDefaultSettings(androidMajor) to a temp UTF-8 (no BOM) file and applies it.
+ApplyDefaultSettingsToIndex(index, androidMajor) {
+    settings := GetDefaultSettings(androidMajor)
+    settingsJson := ""
+    for key, value in settings
+        settingsJson .= (settingsJson = "" ? "" : ",`n") . "  """ . key . """: """ . value . """"
+    settingsJson := "{`n" . settingsJson . "`n}`n"
+    settingsFile := A_Temp . "\ptcgpb_instance_settings_" . index . ".json"
+    FileDelete, %settingsFile%
+    FileOpen(settingsFile, "w", "UTF-8-RAW").Write(settingsJson)
+    applied := MuMuManagerCommand("setting -v " . MuMuQuoteArg(index) . " --path " . MuMuQuoteArg(settingsFile))
+    FileDelete, %settingsFile%
+    return applied
+}
+
+DeleteSelectedInstances() {
+    targets := GetSelectedInstances()
+    if (targets.Length() = 0)
+        return
+    nonStopped := ""
+    nameList := ""
+    for _, target in targets {
+        nameList .= (nameList = "" ? "" : "`n") . "- " . target.name . " (index " . target.index . ")"
+        if (target.status != "Stopped")
+            nonStopped .= (nonStopped = "" ? "" : ", ") . target.name
+    }
+    if (nonStopped != "") {
+        MsgBox, 48, Delete Instance, % "Please stop these instance(s) before deleting:`n" . nonStopped
+        return
+    }
+    MsgBox, 308, Delete Instance, % "Permanently delete " . targets.Length() . " instance(s)? This cannot be undone.`n`n" . nameList
+    IfMsgBox, No
+        return
+    SetTimer, OnRefresh, Off
+    failed := ""
+    for _, target in targets {
+        SetStatus("Deleting """ . target.name . """...")
+        out := MuMuManagerCommand("delete -v " . MuMuQuoteArg(target.index), true)
+        if (InStr(out, """errcode""") && !RegExMatch(out, """errcode""\s*:\s*0\b"))
+            failed .= (failed = "" ? "" : "`n") . target.name . ": " . Trim(out, " `r`n")
+    }
+    SetTimer, OnRefresh, 5000
+    RefreshInstanceList()
+    if (failed != "")
+        MsgBox, 48, Delete Instance, % "Some instances could not be deleted:`n`n" . failed
+}
+
+CloneInstances(source, cloneCount, applySettings := true) {
+    SetTimer, OnRefresh, Off
+    beforeInstances := GetInstances()
+    beforeIndexes := {}
+    for _, inst in beforeInstances
+        beforeIndexes[inst.index] := true
+
+    SetStatus("Cloning """ . source.name . """ (" . cloneCount . " copy/copies)...")
+    out := MuMuManagerCommand("clone -v " . MuMuQuoteArg(source.index) . " -n " . cloneCount, true)
+
+    afterInstances := GetInstances()
+    newIndexes := []
+    for _, inst in afterInstances {
+        if (!beforeIndexes.HasKey(inst.index))
+            newIndexes.Push(inst.index)
+    }
+
+    if (newIndexes.Length() = 0) {
+        SetTimer, OnRefresh, 5000
+        RefreshInstanceList()
+        MsgBox, 48, Clone Instance, % "Cloning failed:`n" . out
+        return
+    }
+
+    androidMajor := InStr(source.android, "15") ? "15" : "12"
+    curInstances := afterInstances
+    createdNames := ""
+    settingsFailed := 0
+    for _, newIdx in newIndexes {
+        newName := SuggestInstanceName(curInstances)
+        SetStatus("Configuring clone index " . newIdx . " as """ . newName . """...")
+        MuMuManagerCommand("rename -v " . MuMuQuoteArg(newIdx) . " -n " . MuMuQuoteArg(newName))
+        if (applySettings) {
+            if (!ApplyDefaultSettingsToIndex(newIdx, androidMajor))
+                settingsFailed++
+        }
+        curInstances.Push({index: newIdx, name: newName, android: source.android, running: false, processStarted: false})
+        createdNames .= (createdNames = "" ? "" : ", ") . newName
+    }
+
+    SetTimer, OnRefresh, 5000
+    RefreshInstanceList()
+    msg := "Created " . newIndexes.Length() . " clone(s) from """ . source.name . """: " . createdNames
+    if (applySettings)
+        msg .= (settingsFailed > 0) ? ("`nApplied Bot Settings (" . settingsFailed . " reported an error).") : "`nApplied optimal Bot Settings."
+    MsgBox, % (settingsFailed > 0 ? 48 : 64), Clone Instance, % msg
+}
+
+ApplySettingsToSelectedInstances() {
+    targets := GetSelectedInstances()
+    if (targets.Length() = 0)
+        return
+    MsgBox, 36, Apply Bot Settings, % "Apply optimal bot settings (540x960, 220 DPI, Vulkan, auto renderer, 30 FPS) to " . targets.Length() . " selected instance(s)?"
+    IfMsgBox, No
+        return
+    SetTimer, OnRefresh, Off
+    okCount := 0
+    failCount := 0
+    runningCount := 0
+    for _, target in targets {
+        androidMajor := InStr(target.android, "15") ? "15" : "12"
+        SetStatus("Applying bot settings to """ . target.name . """...")
+        if (ApplyDefaultSettingsToIndex(target.index, androidMajor))
+            okCount++
+        else
+            failCount++
+        if (target.status != "Stopped")
+            runningCount++
+    }
+    SetTimer, OnRefresh, 5000
+    RefreshInstanceList()
+    msg := "Applied bot settings to " . okCount . "/" . targets.Length() . " instance(s)."
+    if (failCount > 0)
+        msg .= "`n" . failCount . " instance(s) reported an error."
+    if (runningCount > 0)
+        msg .= "`n" . runningCount . " running instance(s) need a restart for changes to take effect."
+    MsgBox, % (failCount > 0 ? 48 : 64), Apply Bot Settings, % msg
+}
+
+SelectOutdatedInstances() {
+    apkList := GetApks()
+    targetVer := (apkList.Length() > 0) ? ExtractApkVersion(apkList[1]) : ""
+    Gui, Main:Default
+    rowCount := LV_GetCount()
+    if (targetVer = "") {
+        Loop, %rowCount% {
+            LV_GetText(ver, A_Index, 5)
+            if (ver != "" && (targetVer = "" || CompareSemVer(ver, targetVer) > 0))
+                targetVer := ver
+        }
+    }
+    if (targetVer = "") {
+        SetStatus("Could not determine target APK version (no semver in filename or running instances)")
+        return
+    }
+    LV_Modify(0, "-Select")
+    selectedCount := 0
+    stoppedCount := 0
+    isTargetSemver := RegExMatch(targetVer, "^\d+\.\d+") ? true : false
+    Loop, %rowCount% {
+        LV_GetText(status, A_Index, 4)
+        LV_GetText(ver, A_Index, 5)
+        if (status != "Running") {
+            stoppedCount++
+            continue
+        }
+        if (ver = "")
+            continue
+        isOutdated := (isTargetSemver && RegExMatch(ver, "^\d+\.\d+")) ? (CompareSemVer(ver, targetVer) < 0) : (ver != targetVer)
+        if (isOutdated) {
+            LV_Modify(A_Index, "Select")
+            selectedCount++
+        }
+    }
+    UpdateToggleButton()
+    g_statusHoldUntilTick := A_TickCount + 8000
+    SetStatus("Selected " . selectedCount . " outdated running instance(s) (target v" . targetVer . "); " . stoppedCount . " stopped")
 }
 
 ; Waits until Android has booted in the instance. Returns true when it is up.
@@ -568,7 +975,7 @@ RestartInstances(indexes) {
 
     failed := ""
     for index, _ in pending {
-        SB_SetText("Instance " . index . " ignored the restart, stopping and launching it again...")
+        SetStatus("Instance " . index . " ignored the restart, stopping and launching it again...")
         if (!HardRestartInstance(index))
             failed .= (failed = "" ? "" : ", ") . index
     }
@@ -580,13 +987,13 @@ RestartInstances(indexes) {
 ; app's overlay permission is enabled after the restart.
 ; Returns "" on success, otherwise an error message.
 InstallApkOnRunning(index, apkPath, grantOverlay := false, overlaySettleSeconds := 0) {
-    SB_SetText("Installing " . apkPath . "...")
+    SetStatus("Installing " . apkPath . "...")
     output := MuMuManagerCommand("control -v " . MuMuQuoteArg(index) . " app install --apk " . MuMuQuoteArg(apkPath), true)
     if (!RegExMatch(output, """package""\s*:\s*""([^""]+)""", match))
         return "Installing the apk failed:`n" . output
     package := match1
 
-    SB_SetText("Restarting instance " . index . "...")
+    SetStatus("Restarting instance " . index . "...")
     restartError := RestartInstances(index)
     if (restartError != "")
         return restartError
@@ -594,7 +1001,7 @@ InstallApkOnRunning(index, apkPath, grantOverlay := false, overlaySettleSeconds 
     ; The overlay permission is applied after the restart: when it is set right after
     ; the first install of the app it is gone again after the restart.
     if (grantOverlay) {
-        SB_SetText("Enabling overlay permission...")
+        SetStatus("Enabling overlay permission...")
         return GrantOverlayPermission(index, package, overlaySettleSeconds)
     }
     return ""
@@ -603,7 +1010,7 @@ InstallApkOnRunning(index, apkPath, grantOverlay := false, overlaySettleSeconds 
 ; Launches the instance, waits for Android to boot and installs the apk.
 ; Returns "" on success, otherwise an error message.
 InstallApk(index, apkPath, grantOverlay := false, overlaySettleSeconds := 0) {
-    SB_SetText("Launching instance " . index . "...")
+    SetStatus("Launching instance " . index . "...")
     MuMuManagerCommand("control -v " . MuMuQuoteArg(index) . " launch")
     if (!WaitForAndroid(index))
         return "Instance " . index . " did not finish booting in time."
@@ -636,7 +1043,7 @@ LaunchGameOnce(index, timeoutSeconds := 90, bootSeconds := 15) {
             if (retries >= 2)
                 return "The game keeps asking for the overlay permission."
             retries++
-            SB_SetText("Overlay permission was not kept, applying it again...")
+            SetStatus("Overlay permission was not kept, applying it again...")
             MuMuAdb(index, "shell am force-stop " . gamePackage)
             MuMuAdb(index, "shell input keyevent 3")
             if (GrantOverlayPermission(index, gamePackage, 1) != "")
@@ -680,9 +1087,31 @@ UpdateApks(targets, apkPath) {
 
     SetTimer, OnRefresh, Off
     results := {}
+    bootedTargets := []
+    stoppedTargets := []
+    staggerMs := Max(3, botConfig.get("instanceLaunchDelay") + 0) * 1000
+    for _, target in targets {
+        if (target.status != "Running")
+            stoppedTargets.Push(target)
+    }
+    for i, target in stoppedTargets {
+        SetStatus("Booting """ . target.name . """ before APK update...")
+        MuMuManagerCommand("control -v " . MuMuQuoteArg(target.index) . " launch")
+        bootedTargets.Push(target)
+        if (i < stoppedTargets.Length())
+            Sleep, %staggerMs%
+    }
+    for _, target in bootedTargets {
+        SetStatus("Waiting for """ . target.name . """ to finish booting...")
+        if (!WaitForAndroid(target.index, 180))
+            results[target.index] := "boot timed out"
+    }
+
     jobs := []
     for _, target in targets {
-        ; The list may be stale; make sure the instance is still booted.
+        if (results.HasKey(target.index))
+            continue
+        ; Make sure the instance is booted before launching parallel install.
         if (!WaitForAndroid(target.index, 1)) {
             results[target.index] := "not running"
             continue
@@ -694,7 +1123,7 @@ UpdateApks(targets, apkPath) {
         jobs.Push({target: target, pid: pid, outFile: outFile})
     }
 
-    SB_SetText("Installing on " . jobs.Length() . " instance(s)...")
+    SetStatus("Installing on " . jobs.Length() . " instance(s)...")
     deadline := A_TickCount + 600000
     Loop {
         pending := 0
@@ -721,20 +1150,29 @@ UpdateApks(targets, apkPath) {
         results[target.index] := "updated"
         restartIndexes .= (restartIndexes = "" ? "" : ",") . target.index
         if (IsModMenuApk(apkPath)) {
-            SB_SetText("Enabling overlay permission on """ . target.name . """...")
-            overlayError := GrantOverlayPermission(target.index, match1)
-            if (overlayError != "")
-                results[target.index] := "updated, but " . overlayError
+            if (!IsObject(overlayTargets))
+                overlayTargets := []
+            overlayTargets.Push({index: target.index, name: target.name, pkg: match1})
         }
     }
 
     ; Restart all updated instances so they run the new apk.
     if (restartIndexes != "") {
-        SB_SetText("Restarting updated instances...")
+        SetStatus("Restarting updated instances...")
         restartError := RestartInstances(restartIndexes)
         for _, target in targets {
             if (results[target.index] = "updated")
                 results[target.index] := restartError = "" ? "updated and restarted" : "updated, but " . restartError
+        }
+    }
+
+    ; Apply ModMenu overlay permission AFTER restart (Android drops it on reboot after first install).
+    if (IsObject(overlayTargets)) {
+        for _, ov in overlayTargets {
+            SetStatus("Enabling overlay permission on """ . ov.name . """...")
+            overlayError := GrantOverlayPermission(ov.index, ov.pkg)
+            if (overlayError != "")
+                results[ov.index] .= ", " . overlayError
         }
     }
 
@@ -773,7 +1211,7 @@ AddInstance(androidMajor, newName, apkPath) {
         settingsJson .= (settingsJson = "" ? "" : ",`n") . "  """ . key . """: """ . value . """"
     settingsJson := "{`n" . settingsJson . "`n}`n"
 
-    SB_SetText("Creating Android " . androidMajor . " instance...")
+    SetStatus("Creating Android " . androidMajor . " instance...")
     ; Output is {"<new index>": {"errcode": 0, "errmsg": ""}}
     createOutput := MuMuManagerCommand("create -n 1 -ver " . MuMuQuoteArg(androidMajor), true)
     if (!RegExMatch(createOutput, "s)""(\d+)""\s*:\s*\{[^}]*""errcode""\s*:\s*0\b", match)) {
@@ -787,7 +1225,7 @@ AddInstance(androidMajor, newName, apkPath) {
     settingsFile := A_Temp . "\ptcgpb_instance_settings.json"
     FileDelete, %settingsFile%
     FileOpen(settingsFile, "w", "UTF-8-RAW").Write(settingsJson)
-    SB_SetText("Applying settings to instance " . newIndex . "...")
+    SetStatus("Applying settings to instance " . newIndex . "...")
     applied := MuMuManagerCommand("setting -v " . MuMuQuoteArg(newIndex) . " --path " . MuMuQuoteArg(settingsFile))
     FileDelete, %settingsFile%
     MuMuManagerCommand("rename -v " . MuMuQuoteArg(newIndex) . " -n " . MuMuQuoteArg(newName))
@@ -798,7 +1236,7 @@ AddInstance(androidMajor, newName, apkPath) {
     ; Launch the game once to test the installation and wait for its boot screen.
     launchError := ""
     if (installError = "") {
-        SB_SetText("Launching the game once to test it...")
+        SetStatus("Launching the game once to test it...")
         launchError := LaunchGameOnce(newIndex)
     }
     RefreshInstanceList()

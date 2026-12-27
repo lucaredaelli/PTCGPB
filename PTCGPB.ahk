@@ -3226,20 +3226,116 @@ LaunchAllMumu:
     if (!SaveAllSettings())
         return
 
-    if(StrLen(A_ScriptDir) > 200 || InStr(A_ScriptDir, " ")) {
+    if (StrLen(A_ScriptDir) > 200 || InStr(A_ScriptDir, " ")) {
         MsgBox, 0x40000,, ERROR: bot folder path is too long or contains blank spaces. Move to a shorter path without spaces such as C:\PTCGPB
         return
     }
 
-    launchAllFile := A_ScriptDir . "\Scripts\Include\LaunchAllMumu.ahk"
-    if(FileExist(launchAllFile)) {
-        Run, "%A_AhkPath%" "%launchAllFile%"
+    if (g_mumuLaunchActive) {
+        Gui, LaunchProg:Show
+        return
+    }
 
-        totalInstances := botConfig.get("Instances") + (botConfig.get("runMain") ? botConfig.get("Mains") : 0)
-        estimatedLaunchTime := (botConfig.get("instanceLaunchDelay") * totalInstances * 1000) + 500
+    g_mumuLaunchQueue := []
+    if (botConfig.get("runMain") && botConfig.get("Mains") > 0) {
+        Loop % botConfig.get("Mains") {
+            mainName := "Main" . (A_Index > 1 ? A_Index : "")
+            if (!checkInstance(mainName))
+                g_mumuLaunchQueue.Push(mainName)
+        }
+    }
+    if (botConfig.get("Instances") > 0) {
+        Loop % botConfig.get("Instances") {
+            instName := Format("{:u}", A_Index)
+            if (!checkInstance(instName))
+                g_mumuLaunchQueue.Push(instName)
+        }
+    }
 
-        Sleep, %estimatedLaunchTime%
+    if (g_mumuLaunchQueue.Length() = 0) {
+        Gosub, ArrangeWindows
+        return
+    }
 
+    g_mumuLaunchActive := true
+    g_mumuLaunchCancelled := false
+    g_mumuLaunchStarted := {}
+    g_mumuLaunchNextIdx := 1
+    g_mumuLaunchLastLaunchTick := 0
+    g_mumuLaunchAllSentTick := 0
+    g_mumuLaunchReadyAtTick := 0
+    rawDelay := Trim(botConfig.get("instanceLaunchDelay"))
+    if rawDelay is not number
+        rawDelay := 5
+    g_mumuLaunchDelayMs := Max(1, rawDelay + 0) * 1000
+
+    Gui, LaunchProg:New, +Owner1 +ToolWindow, Launching MuMu Instances
+    Gui, LaunchProg:Color, 0B0C0E, 15171B
+    Gui, LaunchProg:Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, LaunchProg:Add, Text, vLaunchProgText w320 Background0B0C0E, % "Launching MuMu: 0/" . g_mumuLaunchQueue.Length() . " ready..."
+    Gui, LaunchProg:Add, Progress, vLaunchProgBar w320 h14 y+8 Range0-100 c00A8E8 Background1D2128, 0
+    Gui, LaunchProg:Font, s9 Norm cWhite, Segoe UI
+    Gui, LaunchProg:Add, Button, gLaunchMuMu_Cancel xm+230 y+10 w90 h26 BackgroundTrans, Cancel
+    Ui_ApplyDarkTheme("LaunchProg")
+    Gui, LaunchProg:Show, AutoSize
+
+    SetTimer, LaunchMuMu_Tick, 250
+return
+
+LaunchMuMu_Cancel:
+LaunchProgGuiClose:
+LaunchProgGuiEscape:
+    g_mumuLaunchCancelled := true
+return
+
+LaunchMuMu_Tick:
+    if (!g_mumuLaunchActive) {
+        SetTimer, LaunchMuMu_Tick, Off
+        return
+    }
+    totalTargets := g_mumuLaunchQueue.Length()
+    if (g_mumuLaunchCancelled) {
+        SetTimer, LaunchMuMu_Tick, Off
+        Gui, LaunchProg:Destroy
+        g_mumuLaunchActive := false
+        if (g_mumuLaunchStarted.Count() > 0)
+            Gosub, ArrangeWindows
+        return
+    }
+
+    if (g_mumuLaunchNextIdx <= totalTargets) {
+        if (g_mumuLaunchLastLaunchTick = 0 || (A_TickCount - g_mumuLaunchLastLaunchTick) >= g_mumuLaunchDelayMs) {
+            nextName := g_mumuLaunchQueue[g_mumuLaunchNextIdx]
+            launchInstance(nextName)
+            g_mumuLaunchStarted[nextName] := true
+            g_mumuLaunchLastLaunchTick := A_TickCount
+            g_mumuLaunchNextIdx++
+            if (g_mumuLaunchNextIdx > totalTargets)
+                g_mumuLaunchAllSentTick := A_TickCount
+        }
+    }
+
+    readyCount := 0
+    for _, instName in g_mumuLaunchQueue {
+        if (checkInstance(instName))
+            readyCount++
+    }
+    pct := (totalTargets > 0) ? Round(readyCount * 100 / totalTargets) : 100
+    GuiControl, LaunchProg:, LaunchProgBar, %pct%
+    GuiControl, LaunchProg:, LaunchProgText, % "Launching MuMu: " . readyCount . "/" . totalTargets . " ready..."
+
+    timedOut := (g_mumuLaunchAllSentTick > 0 && (A_TickCount - g_mumuLaunchAllSentTick) >= Max(15000, g_mumuLaunchDelayMs + 10000))
+    if (readyCount >= totalTargets) {
+        if (g_mumuLaunchReadyAtTick = 0)
+            g_mumuLaunchReadyAtTick := A_TickCount
+    } else {
+        g_mumuLaunchReadyAtTick := 0
+    }
+    settled := (g_mumuLaunchReadyAtTick > 0 && (A_TickCount - g_mumuLaunchReadyAtTick) >= 1500)
+    if (settled || timedOut) {
+        SetTimer, LaunchMuMu_Tick, Off
+        Gui, LaunchProg:Destroy
+        g_mumuLaunchActive := false
         Gosub, ArrangeWindows
     }
 return
@@ -3276,6 +3372,8 @@ ArrangeWindows:
                 currentRow := Floor((instanceIndex - 1) / botConfig.get("Columns"))
                 y := MonitorTop + (currentRow * rowHeight) + (currentRow * botConfig.get("rowGap"))
                 x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
+                if (x < MonitorLeft)
+                    x := MonitorLeft
 
                 MoveMuMuWindow(mainInstanceName, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %mainInstanceName%
@@ -3307,8 +3405,8 @@ ArrangeWindows:
                 currentRow := Floor((instanceIndex - 1) / botConfig.get("Columns"))
                 y := MonitorTop + (currentRow * rowHeight) + (currentRow * botConfig.get("rowGap"))
                 x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
-                if(x < 0)
-                    x := 0
+                if (x < MonitorLeft)
+                    x := MonitorLeft
 
                 MoveMuMuWindow(windowTitle, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %windowTitle%
