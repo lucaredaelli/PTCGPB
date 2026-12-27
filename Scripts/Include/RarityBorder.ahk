@@ -178,7 +178,8 @@ class RarityBorder {
         Sleep, 20
 
         disposeLocal := false
-        localBmp := CaptureClientBitmap(getMuMuHwnd(session.get("winTitle")), cardX, cardY, cardX + 75, cardY + 104)
+        yBias := MuMuBias()
+        localBmp := CaptureClientBitmap(getMuMuHwnd(session.get("winTitle")), cardX, cardY + yBias, cardX + 75, cardY + 104 + yBias)
         if (localBmp) {
             pBitmap := localBmp
             cardX := 0
@@ -199,10 +200,22 @@ class RarityBorder {
             LockY := 0
         } else {
             LockX := cardX
-            LockY := cardY
+            LockY := cardY + yBias
         }
 
-        Gdip_LockBits(pBitmap, LockX, LockY, 76, 105, Stride, Scan0, BitmapData)
+        if (LockX < 0 || LockY < 0 || lImgW < LockX + 76 || lImgH < LockY + 105) {
+            if (disposeLocal)
+                Gdip_DisposeImage(pBitmap)
+            return false
+        }
+
+        Stride := 0, Scan0 := 0, BitmapData := ""
+        lockRc := Gdip_LockBits(pBitmap, LockX, LockY, 76, 105, Stride, Scan0, BitmapData)
+        if (lockRc != 0 || !Scan0) {
+            if (disposeLocal)
+                Gdip_DisposeImage(pBitmap)
+            return false
+        }
 
         for idx, pixelSet in this.ValidPixelSets {
             if (this.CheckSingleMask(Scan0, Stride, pixelSet)) {
@@ -266,8 +279,14 @@ borderFullArt.SetMaskFolder(A_ScriptDir . "\Mask")
 borderImmersive := new RarityBorder("immersive", "immersive")
 borderCrown := new RarityBorder("crown", "crown")
 borderGimmighoul := new RarityBorder("gimmighoul", "gimmighoul")
+borderGimmighoul.SetCustomCommon({ 4: [ new Coordinate(76, 279, 136, 281), new Coordinate(161, 279, 221, 281), new Coordinate(76, 394, 136, 396), new Coordinate(161, 394, 221, 396) ]
+    , 5: [ new Coordinate(36, 279, 96, 281), new Coordinate(119, 279, 179, 281), new Coordinate(202, 279, 262, 281), new Coordinate(76, 394, 136, 396), new Coordinate(161, 394, 221, 396) ]
+    , 6: [ new Coordinate(36, 279, 96, 281), new Coordinate(119, 279, 179, 281), new Coordinate(202, 279, 262, 281), new Coordinate(36, 394, 96, 396), new Coordinate(119, 394, 179, 396), new Coordinate(202, 394, 262, 396) ] })
 borderShinyEx := new RarityBorder("ShinyEx", "shiny1star", "ALL")
 borderShiny1Star := new RarityBorder("shiny1star", "shiny1star")
+borderShiny1Star.SetCustomCommon({ 4: [ new Coordinate(92, 279, 120, 281), new Coordinate(177, 279, 205, 281), new Coordinate(92, 394, 120, 396), new Coordinate(177, 394, 205, 396) ]
+    , 5: [ new Coordinate(52, 279, 80, 281), new Coordinate(135, 279, 163, 281), new Coordinate(218, 279, 246, 281), new Coordinate(92, 394, 120, 396), new Coordinate(177, 394, 205, 396) ]
+    , 6: [ new Coordinate(52, 279, 80, 281), new Coordinate(135, 279, 163, 281), new Coordinate(218, 279, 246, 281), new Coordinate(52, 394, 80, 396), new Coordinate(135, 394, 163, 396), new Coordinate(218, 394, 246, 396) ] })
 
 borderShinyEx.SetCustomCommon({ 4: [ new Coordinate(107, 176, 129, 178)
     , new Coordinate(192, 176, 214, 178)

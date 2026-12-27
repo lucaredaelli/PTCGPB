@@ -12,6 +12,11 @@ SaveStuckScreenshot(reason) {
     safeReason := RegExReplace(safeReason, "\s+", "_")
     safeReason := SubStr(safeReason, 1, 80)
 
+    if (IsFunc("ShouldSkipDuplicateStuckScreenshot") && ShouldSkipDuplicateStuckScreenshot(session.get("scriptIniFile"), safeReason, 300)) {
+        LogDebug("Skipped duplicate stuck screenshot (cooldown active): " . safeReason)
+        return
+    }
+
     deviceAccount := GetCurrentDeviceAccountForMetadata()
     if (deviceAccount = "")
         deviceAccount := "unknown_device_account"
@@ -30,6 +35,8 @@ SaveStuckScreenshot(reason) {
         Gdip_SaveBitmapToFile(pBitmap, filePath)
         Gdip_DisposeImage(pBitmap)
         LogInfo("Saved stuck screenshot: " . filePath)
+        if (IsFunc("PruneDirectoryByAgeAndCount"))
+            PruneDirectoryByAgeAndCount(fileDir, "*.png", 168, 200)
     }
 }
 

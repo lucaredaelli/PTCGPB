@@ -62,33 +62,37 @@ CardName_DownloadJson(localPath, url, force := false) {
         FileRemoveDir, %lockDir%, 1
         return true
     }
-    if (force)
-        FileDelete, %localPath%
 
-    text := ""
-    whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
-    RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-    if (proxyEnabled)
-        whr.SetProxy(2, proxyServer)
-    whr.Open("GET", url, true)
-    whr.Send()
-    whr.WaitForResponse()
-    if (whr.Status != 200) {
+    ok := false
+    tmpPath := localPath . ".tmp." . DllCall("GetCurrentProcessId", "UInt")
+    try {
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+        if (proxyEnabled)
+            whr.SetProxy(2, proxyServer)
+        whr.Open("GET", url, true)
+        whr.Send()
+        whr.WaitForResponse()
+        if (whr.Status = 200) {
+            text := whr.ResponseText
+            if (text != "" && SubStr(LTrim(text, " `t`r`n"), 1, 1) = "{") {
+                f := FileOpen(tmpPath, "w", "UTF-8")
+                if (IsObject(f)) {
+                    f.Write(text)
+                    f.Close()
+                    FileMove, %tmpPath%, %localPath%, 1
+                    ok := (!ErrorLevel && FileExist(localPath))
+                }
+            }
+        }
+    } catch {
+        ok := false
+    } finally {
+        if (FileExist(tmpPath))
+            try FileDelete, %tmpPath%
         FileRemoveDir, %lockDir%, 1
-        return false
     }
-    text := whr.ResponseText
-
-    if (text = "" || SubStr(LTrim(text, " `t`r`n"), 1, 1) != "{") {
-        FileRemoveDir, %lockDir%, 1
-        return false
-    }
-
-    FileDelete, %localPath%
-    FileAppend, %text%, %localPath%, UTF-8
-    ok := FileExist(localPath)
-    FileRemoveDir, %lockDir%, 1
     return ok
 }
 
@@ -111,25 +115,101 @@ CardName_RefreshIfStale(localPath, url) {
 
 CardName_EnsureLoaded(forceReload := false) {
     global session
-    if (!forceReload && IsObject(session.get("cardNameMap")))
+    hasNames := IsObject(session.get("cardNameMap")) && session.get("cardNameMap").Count() > 0
+    hasPacks := IsObject(session.get("packDisplayNameMap")) && session.get("packDisplayNameMap").Count() > 0
+    if (!forceReload && hasNames && hasPacks)
         return
-    nameMap := {}
+
     cardmasterPath := CardName_CardmasterPath()
     localePath     := CardName_LocalisationPath()
 
     CardName_DownloadIfMissing(cardmasterPath, CardName_CardmasterUrl())
     CardName_DownloadIfMissing(localePath, CardName_LocalisationUrl())
-    if (!FileExist(cardmasterPath) || !FileExist(localePath)) {
-        session.set("cardNameMap", nameMap)
-        return
+
+    locale := ""
+    if (FileExist(localePath)) {
+        FileRead, localeJson, %localePath%
+        if (!ErrorLevel && localeJson != "") {
+            locale := CardName_ParseLocale(localeJson)
+            packNameMap := {}
+            CardName_ParsePackNames(locale, packNameMap)
+            if (packNameMap.Count() > 0)
+                session.set("packDisplayNameMap", packNameMap)
+        }
     }
-    FileRead, cardmasterJson, %cardmasterPath%
-    FileRead, localeJson, %localePath%
 
-    locale := CardName_ParseLocale(localeJson)
-    CardName_ParseCardmaster(cardmasterJson, locale, nameMap)
+    if (IsObject(locale) && FileExist(cardmasterPath)) {
+        FileRead, cardmasterJson, %cardmasterPath%
+        if (!ErrorLevel && cardmasterJson != "") {
+            nameMap := {}
+            CardName_ParseCardmaster(cardmasterJson, locale, nameMap)
+            if (nameMap.Count() > 0)
+                session.set("cardNameMap", nameMap)
+        }
+    }
+}
 
-    session.set("cardNameMap", nameMap)
+CardName_ParsePackNames(locale, ByRef out) {
+    out["PROMO-A"] := "Promo-A"
+    out["PROMO-B"] := "Promo-B"
+    out["PROMO-C"] := "Promo-C"
+    for k, v in locale {
+        if (!RegExMatch(k, "^PACK_DESC_([A-Za-z0-9]+)_1$", m))
+            continue
+        code := m1
+        if (RegExMatch(v, "i)^An?\s+"))
+            continue
+        name := Trim(RegExReplace(v, "[\r\n]+", " "))
+        name := RegExReplace(name, "i)\s+(?:special\s+)?(?:booster\s+)?pack$", "")
+        if (locale.HasKey("PACK_DESC_" . code . "_2"))
+            name := RegExReplace(name, "\s*:.*$", "")
+        name := Trim(name)
+        if (name != "") {
+            StringUpper, uCode, code
+            out[uCode] := name
+        }
+    }
+}
+
+CardName_ResolvePackDisplayName(rawPackCsv) {
+    global session
+    CardName_EnsureLoaded()
+    packMap := session.get("packDisplayNameMap")
+
+    tokens := []
+    seenTok := {}
+    hasCodeMiss := false
+    Loop, Parse, rawPackCsv, `,
+    {
+        tok := Trim(A_LoopField)
+        if (tok = "")
+            continue
+        StringUpper, uTok, tok
+        if (seenTok.HasKey("_" . uTok))
+            continue
+        seenTok["_" . uTok] := true
+        tokens.Push({raw: tok, upper: uTok})
+        if ((!IsObject(packMap) || !packMap.HasKey(uTok)) && RegExMatch(uTok, "^(?:[A-Z]\d+[A-Z]?|SP\d+)$"))
+            hasCodeMiss := true
+    }
+    if (tokens.Length() = 0)
+        return ""
+
+    if (hasCodeMiss && CardName_RefreshIfStale(CardName_LocalisationPath(), CardName_LocalisationUrl())) {
+        CardName_EnsureLoaded(true)
+        packMap := session.get("packDisplayNameMap")
+    }
+
+    out := ""
+    seenOut := {}
+    for _, item in tokens {
+        resolved := (IsObject(packMap) && packMap.HasKey(item.upper)) ? packMap[item.upper] : item.raw
+        if (seenOut.HasKey("_" . resolved))
+            continue
+        seenOut["_" . resolved] := true
+        out .= (out != "" ? ", " : "") . resolved
+    }
+    return out
 }
 
 CardName_Get(cardId) {
@@ -150,6 +230,7 @@ CardName_Get(cardId) {
         refreshed := true
     if (refreshed) {
         CardName_EnsureLoaded(true)
+        CardRarity_EnsureLoaded(true)
         nameMap := session.get("cardNameMap")
         if (IsObject(nameMap) && nameMap.HasKey(cardId)) {
             n := nameMap[cardId]
@@ -201,18 +282,20 @@ CardRarity_FromCardmaster(value) {
 
 CardRarity_EnsureLoaded(forceReload := false) {
     global session
-    if (!forceReload && IsObject(session.get("cardRarityMap")))
+    if (!forceReload && IsObject(session.get("cardRarityMap")) && session.get("cardRarityMap").Count() > 0)
         return
-    rarityMap := {}
     cardmasterPath := CardName_CardmasterPath()
 
     CardName_DownloadIfMissing(cardmasterPath, CardName_CardmasterUrl())
     if (FileExist(cardmasterPath)) {
         FileRead, cardmasterJson, %cardmasterPath%
-        CardRarity_ParseCardmaster(cardmasterJson, rarityMap)
+        if (!ErrorLevel && cardmasterJson != "") {
+            rarityMap := {}
+            CardRarity_ParseCardmaster(cardmasterJson, rarityMap)
+            if (rarityMap.Count() > 0)
+                session.set("cardRarityMap", rarityMap)
+        }
     }
-
-    session.set("cardRarityMap", rarityMap)
 }
 
 ; Same flat-entry assumption as CardName_ParseCardmaster.
@@ -235,9 +318,10 @@ CardRarity_Get(cardId) {
 
     ; Unknown card: cardmaster may be outdated, refresh once per hour at most.
     if (CardName_RefreshIfStale(CardName_CardmasterPath(), CardName_CardmasterUrl())) {
+        CardName_EnsureLoaded(true)
         CardRarity_EnsureLoaded(true)
         rarityMap := session.get("cardRarityMap")
-        if (rarityMap.HasKey(cardId))
+        if (IsObject(rarityMap) && rarityMap.HasKey(cardId))
             return rarityMap[cardId]
     }
     return 0

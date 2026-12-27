@@ -21,12 +21,18 @@ AccountMetadata_AccountPath(deviceAccount) {
 ; explicit encoding uses the active Windows code page, so every read/write cycle
 ; would expand any non-ASCII text into another generation of mojibake.
 AccountMetadata_ReadUtf8(path) {
-    file := FileOpen(path, "r", "UTF-8")
-    if (!IsObject(file))
-        return ""
-    text := file.Read()
-    file.Close()
-    return text
+    attempts := FileExist(path) ? 5 : 1
+    Loop, %attempts% {
+        file := FileOpen(path, "r", "UTF-8")
+        if (IsObject(file)) {
+            text := file.Read()
+            file.Close()
+            return text
+        }
+        if (A_Index < attempts)
+            Sleep, 25
+    }
+    return ""
 }
 
 AccountMetadata_AccountHasPulls(deviceAccount) {
@@ -153,7 +159,19 @@ AccountMetadata_Escape(value) {
     value := StrReplace(value, "`r", "\r")
     value := StrReplace(value, "`n", "\n")
     value := StrReplace(value, "`t", "\t")
-    return value
+    value := StrReplace(value, Chr(8), "\b")
+    value := StrReplace(value, Chr(12), "\f")
+    out := ""
+    len := StrLen(value)
+    Loop, %len% {
+        ch := SubStr(value, A_Index, 1)
+        code := Ord(ch)
+        if (code < 0x20)
+            out .= Format("\u{:04x}", code)
+        else
+            out .= ch
+    }
+    return out
 }
 
 AccountMetadata_Unescape(value) {
@@ -1026,19 +1044,49 @@ AccountMetadata_ReadStoreUnlocked() {
     return AccountMetadata_ParseStore(jsonText)
 }
 
+AccountMetadata_WriteStoreFileAtomic(path, text) {
+    static seq := 0
+    seq += 1
+    pid := DllCall("GetCurrentProcessId", "UInt")
+    tempPath := path . "." . pid . "." . DllCall("GetTickCount64", "Int64") . "." . seq . ".tmp"
+
+    f := FileOpen(tempPath, "w", "UTF-8-RAW")
+    if (!IsObject(f))
+        return false
+    expectedBytes := (text = "") ? 0 : (StrPut(text, "UTF-8") - 1)
+    written := f.Write(text)
+    if (written = "" || (expectedBytes > 0 && written < expectedBytes)) {
+        f.Close()
+        FileDelete, %tempPath%
+        return false
+    }
+    DllCall("FlushFileBuffers", "Ptr", f.__Handle)
+    f.Close()
+
+    Loop, 10 {
+        FileMove, %tempPath%, %path%, 1
+        if (!ErrorLevel)
+            return true
+        Sleep, % (20 * A_Index)
+    }
+    FileDelete, %tempPath%
+    return false
+}
+
 AccountMetadata_WriteStoreUnlocked(store) {
     path := AccountMetadata_Path()
     SplitPath, path,, dir
     if (!FileExist(dir))
         FileCreateDir, %dir%
 
-    tempPath := path . ".tmp"
-    jsonText := AccountMetadata_SerializeStore(store)
+    return AccountMetadata_WriteStoreFileAtomic(path, AccountMetadata_SerializeStore(store))
+}
 
-    if FileExist(tempPath)
-        FileDelete, %tempPath%
-    FileAppend, %jsonText%, %tempPath%, UTF-8
-    FileMove, %tempPath%, %path%, 1
+AccountMetadata_LooksCompleteJson(ByRef jsonText) {
+    trimmed := Trim(jsonText, " `t`r`n")
+    if (StrLen(trimmed) < 2)
+        return false
+    return (SubStr(trimmed, 1, 1) = "{" && SubStr(trimmed, 0) = "}")
 }
 
 AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "") {
@@ -1050,6 +1098,13 @@ AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "
         return AccountMetadata_NewAccount(instance, fileName)
 
     jsonText := AccountMetadata_ReadUtf8(path)
+    if (!AccountMetadata_LooksCompleteJson(jsonText)) {
+        LogWarn("AccountMetadata: failed to read/parse existing account JSON (refusing blank overwrite): " . path)
+        account := AccountMetadata_NewAccount(instance, fileName)
+        account["deviceAccount"] := deviceAccount
+        account["_readFailed"] := true
+        return account
+    }
     metadataJson := AccountMetadata_ExtractObjectValue(jsonText, "metadata")
     if (metadataJson = "")
         account := AccountMetadata_NewAccount(instance, fileName)
@@ -1065,6 +1120,10 @@ AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "
 }
 
 AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride := "") {
+    if (IsObject(account) && account.HasKey("_readFailed") && account["_readFailed"]) {
+        LogWarn("AccountMetadata: refused write for account marked _readFailed: " . deviceAccount)
+        return false
+    }
     if (deviceAccount = "")
         deviceAccount := account["deviceAccount"]
     if (deviceAccount = "")
@@ -1081,6 +1140,10 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
     sharedCardsJson := "{}"
     if (FileExist(path)) {
         oldJson := AccountMetadata_ReadUtf8(path)
+        if (!AccountMetadata_LooksCompleteJson(oldJson)) {
+            LogWarn("AccountMetadata: refused overwrite because existing JSON could not be read: " . path)
+            return false
+        }
         if (pullsJsonOverride = "") {
             metaKeyPos := RegExMatch(oldJson, """metadata""\s*:\s*\{")
             metaBrace := metaKeyPos ? InStr(oldJson, "{", false, metaKeyPos) : 0
@@ -1098,8 +1161,10 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
                 }
             }
             pullsJson := AccountMetadata_ExtractArrayValue(oldJson, "pulls")
-            if (pullsJson = "")
-                pullsJson := "[]"
+            if (pullsJson = "") {
+                LogWarn("AccountMetadata: refused overwrite because existing pulls array is truncated: " . path)
+                return false
+            }
         }
         registeredCardsJson := AccountMetadata_ExtractArrayValue(oldJson, "registeredCards")
         if (registeredCardsJson = "")
@@ -1253,19 +1318,27 @@ AccountMetadata_ExtractArrayBody(ByRef text, bracketPos) {
 }
 
 AccountMetadata_ExtractObjectValue(ByRef jsonText, key) {
-    keyPos := InStr(jsonText, """" . key . """")
-    objStart := keyPos ? InStr(jsonText, "{", false, keyPos) : 0
-    if (!objStart)
+    pattern := "s)""" . key . """\s*:\s*\{"
+    keyPos := RegExMatch(jsonText, pattern, m)
+    if (!keyPos)
         return ""
-    return "{" . AccountMetadata_ExtractObjectBody(jsonText, objStart) . "}"
+    objStart := keyPos + StrLen(m) - 1
+    body := AccountMetadata_ExtractObjectBody(jsonText, objStart)
+    if (SubStr(jsonText, objStart + StrLen(body) + 1, 1) != "}")
+        return ""
+    return "{" . body . "}"
 }
 
 AccountMetadata_ExtractArrayValue(ByRef jsonText, key) {
-    keyPos := InStr(jsonText, """" . key . """")
-    arrStart := keyPos ? InStr(jsonText, "[", false, keyPos) : 0
-    if (!arrStart)
+    pattern := "s)""" . key . """\s*:\s*\["
+    keyPos := RegExMatch(jsonText, pattern, m)
+    if (!keyPos)
         return "[]"
-    return "[" . AccountMetadata_ExtractArrayBody(jsonText, arrStart) . "]"
+    arrStart := keyPos + StrLen(m) - 1
+    body := AccountMetadata_ExtractArrayBody(jsonText, arrStart)
+    if (SubStr(jsonText, arrStart + StrLen(body) + 1, 1) != "]")
+        return ""
+    return "[" . body . "]"
 }
 
 AccountMetadata_ParseStringArray(json, key) {
@@ -1319,28 +1392,20 @@ AccountMetadata_ParseAccount(accountJson) {
     account["lastSpecialPackPulled"] := AccountMetadata_ParseString(accountJson, "lastSpecialPackPulled", AccountMetadata_ParseNumber(accountJson, "lastSpecialPackPulled", 0))
     account["lastLoggedIn"] := AccountMetadata_ParseString(accountJson, "lastLoggedIn", AccountMetadata_ParseNumber(accountJson, "lastLoggedIn", 0))
 
-    shinedustPos := InStr(accountJson, """shinedust""")
-    shinedustBrace := shinedustPos ? InStr(accountJson, "{", false, shinedustPos) : 0
-    if (shinedustBrace) {
-        shinedustBody := AccountMetadata_ExtractObjectBody(accountJson, shinedustBrace)
-        shinedustJson := "{" . shinedustBody . "}"
+    shinedustJson := AccountMetadata_ExtractObjectValue(accountJson, "shinedust")
+    if (shinedustJson != "") {
         account["shinedust"] := AccountMetadata_NewShinedust(AccountMetadata_ParseNumber(shinedustJson, "value", AccountMetadata_ParseString(shinedustJson, "value", -1)), AccountMetadata_ParseString(shinedustJson, "lastUpdatedAt", "0"))
     } else {
         account["shinedust"] := AccountMetadata_NewShinedust(AccountMetadata_ParseNumber(accountJson, "shinedust", -1), "0")
     }
 
-    flagsPos := InStr(accountJson, """flags""")
-    flagsBrace := flagsPos ? InStr(accountJson, "{", false, flagsPos) : 0
-    flagsBody := AccountMetadata_ExtractObjectBody(accountJson, flagsBrace)
-    if (flagsBody != "") {
+    flagsJsonObj := AccountMetadata_ExtractObjectValue(accountJson, "flags")
+    if (flagsJsonObj != "") {
         flags := ["B", "X", "T", "R", "W", "H", "SH", "FI", "BT"]
         Loop, % flags.MaxIndex() {
             flag := flags[A_Index]
-            flagPos := InStr(flagsBody, """" . flag . """")
-            flagBrace := flagPos ? InStr(flagsBody, "{", false, flagPos) : 0
-            flagBody := AccountMetadata_ExtractObjectBody(flagsBody, flagBrace)
-            if (flagBody != "") {
-                flagJson := "{" . flagBody . "}"
+            flagJson := AccountMetadata_ExtractObjectValue(flagsJsonObj, flag)
+            if (flagJson != "") {
                 flagObj := AccountMetadata_NewFlag(AccountMetadata_ParseBool(flagJson, "value"), AccountMetadata_ParseString(flagJson, "setAt"), AccountMetadata_ParseString(flagJson, "validUntil"))
                 if (AccountMetadata_ParseBool(flagJson, "cleared"))
                     flagObj["cleared"] := 1
@@ -1350,30 +1415,28 @@ AccountMetadata_ParseAccount(accountJson) {
     }
 
     account["specialEvents"] := {}
-    specialPos := InStr(accountJson, """specialEvents""")
-    specialBrace := specialPos ? InStr(accountJson, "{", false, specialPos) : 0
-    specialBody := AccountMetadata_ExtractObjectBody(accountJson, specialBrace)
+    specialPos := RegExMatch(accountJson, "s)""specialEvents""\s*:\s*\{", sm)
+    specialBrace := specialPos ? (specialPos + StrLen(sm) - 1) : 0
+    specialBody := specialBrace ? AccountMetadata_ExtractObjectBody(accountJson, specialBrace) : ""
     if (specialBody != "") {
         pos := 1
         Loop {
-            if (!RegExMatch(specialBody, "s)""([^""]+)""\s*:\s*\{", m, pos))
+            matchPos := RegExMatch(specialBody, "s)""((?:[^""\\]|\\.)+)""\s*:\s*\{", m, pos)
+            if (!matchPos)
                 break
-            eventName := m1
-            eventNamePos := InStr(specialBody, """" . eventName . """", false, pos)
-            eventBrace := eventNamePos ? InStr(specialBody, "{", false, eventNamePos) : 0
+            eventName := AccountMetadata_Unescape(m1)
+            eventBrace := matchPos + StrLen(m) - 1
             eventBody := AccountMetadata_ExtractObjectBody(specialBody, eventBrace)
-            if (eventBody = "" || eventBrace < 1) {
-                pos := pos + 1
-                continue
+            if (eventBody != "") {
+                eventJson := "{" . eventBody . "}"
+                claimCount := AccountMetadata_ParseNumber(eventJson, "claimCount", 0)
+                lastClaimAt := AccountMetadata_ParseString(eventJson, "lastClaimAt", "")
+                done := AccountMetadata_ParseBool(eventJson, "done", 0) ? 1 : 0
+                nextCheckAt := AccountMetadata_ParseString(eventJson, "nextCheckAt", "")
+                blockedBy := AccountMetadata_ParseString(eventJson, "blockedBy", "")
+                if (claimCount > 0 || lastClaimAt != "" || done || nextCheckAt != "" || blockedBy != "")
+                    account["specialEvents"][eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
             }
-            eventJson := "{" . eventBody . "}"
-            claimCount := AccountMetadata_ParseNumber(eventJson, "claimCount", 0)
-            lastClaimAt := AccountMetadata_ParseString(eventJson, "lastClaimAt", "")
-            done := AccountMetadata_ParseBool(eventJson, "done", 0) ? 1 : 0
-            nextCheckAt := AccountMetadata_ParseString(eventJson, "nextCheckAt", "")
-            blockedBy := AccountMetadata_ParseString(eventJson, "blockedBy", "")
-            if (claimCount > 0 || lastClaimAt != "" || done || nextCheckAt != "" || blockedBy != "")
-                account["specialEvents"][eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
             pos := eventBrace + StrLen(eventBody) + 2
         }
     }
@@ -1638,19 +1701,38 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount, preserveCleared := false
         baseAccount["createdAt"] := patchAccount["createdAt"]
     if (patchAccount["lastRenamedAt"] != "" && patchAccount["lastRenamedAt"] != "0")
         baseAccount["lastRenamedAt"] := patchAccount["lastRenamedAt"]
-    if (IsObject(patchAccount["claimedShopPacks"]) && patchAccount["claimedShopPacks"].MaxIndex() != "")
-        baseAccount["claimedShopPacks"] := patchAccount["claimedShopPacks"]
-    if (patchAccount["lastShopClaimAttempt"] != "" && patchAccount["lastShopClaimAttempt"] != "0")
+    if (IsObject(patchAccount["claimedShopPacks"]) && patchAccount["claimedShopPacks"].MaxIndex() != "") {
+        mergedShop := []
+        seenShop := {}
+        if (IsObject(baseAccount["claimedShopPacks"])) {
+            for _, sp in baseAccount["claimedShopPacks"] {
+                if (sp != "" && !seenShop.HasKey("_" . sp)) {
+                    seenShop["_" . sp] := true
+                    mergedShop.Push(sp)
+                }
+            }
+        }
+        for _, sp in patchAccount["claimedShopPacks"] {
+            if (sp != "" && !seenShop.HasKey("_" . sp)) {
+                seenShop["_" . sp] := true
+                mergedShop.Push(sp)
+            }
+        }
+        baseAccount["claimedShopPacks"] := mergedShop
+    }
+    if (patchAccount["lastShopClaimAttempt"] != "" && patchAccount["lastShopClaimAttempt"] != "0" && (baseAccount["lastShopClaimAttempt"] = "" || baseAccount["lastShopClaimAttempt"] = "0" || patchAccount["lastShopClaimAttempt"] > baseAccount["lastShopClaimAttempt"]))
         baseAccount["lastShopClaimAttempt"] := patchAccount["lastShopClaimAttempt"]
-    if (patchAccount["lastPackPulled"] != "" && patchAccount["lastPackPulled"] != "0")
+    if (patchAccount["lastPackPulled"] != "" && patchAccount["lastPackPulled"] != "0" && (baseAccount["lastPackPulled"] = "" || baseAccount["lastPackPulled"] = "0" || patchAccount["lastPackPulled"] > baseAccount["lastPackPulled"]))
         baseAccount["lastPackPulled"] := patchAccount["lastPackPulled"]
-    if (patchAccount["lastSpecialPackPulled"] != "" && patchAccount["lastSpecialPackPulled"] != "0")
+    if (patchAccount["lastSpecialPackPulled"] != "" && patchAccount["lastSpecialPackPulled"] != "0" && (baseAccount["lastSpecialPackPulled"] = "" || baseAccount["lastSpecialPackPulled"] = "0" || patchAccount["lastSpecialPackPulled"] > baseAccount["lastSpecialPackPulled"]))
         baseAccount["lastSpecialPackPulled"] := patchAccount["lastSpecialPackPulled"]
-    if (patchAccount["lastLoggedIn"] != "" && patchAccount["lastLoggedIn"] != "0")
+    if (patchAccount["lastLoggedIn"] != "" && patchAccount["lastLoggedIn"] != "0" && (baseAccount["lastLoggedIn"] = "" || baseAccount["lastLoggedIn"] = "0" || patchAccount["lastLoggedIn"] > baseAccount["lastLoggedIn"]))
         baseAccount["lastLoggedIn"] := patchAccount["lastLoggedIn"]
 
+    baseShinedust := AccountMetadata_NormalizeShinedust(baseAccount["shinedust"])
     patchShinedust := AccountMetadata_NormalizeShinedust(patchAccount["shinedust"])
-    if (patchShinedust["lastUpdatedAt"] != "0" || patchShinedust["value"] != -1)
+    if ((patchShinedust["lastUpdatedAt"] != "0" || patchShinedust["value"] != -1)
+        && (baseShinedust["lastUpdatedAt"] = "0" || patchShinedust["lastUpdatedAt"] >= baseShinedust["lastUpdatedAt"]))
         baseAccount["shinedust"] := patchShinedust
 
     if (!IsObject(baseAccount["flags"]))

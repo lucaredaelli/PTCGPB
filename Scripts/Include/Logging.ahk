@@ -39,7 +39,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
     if (Message != DEFAULT_STATUS_MESSAGE)
         LogDebug(GuiName . ": " . Message)
 
-    Cockpit_WriteLiveMetrics(Message)
+    Cockpit_WriteLiveMetrics(Message, GuiName)
 
     winTitle := IsObject(session) ? session.get("winTitle") : ""
     if (isController || winTitle = "")
@@ -146,8 +146,9 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
     }
 }
 
-Cockpit_WriteLiveMetrics(message) {
+Cockpit_WriteLiveMetrics(message, guiName := "") {
     global session
+    static lastUiState := "__UNSET__"
 
     if (!IsObject(session))
         return
@@ -158,7 +159,28 @@ Cockpit_WriteLiveMetrics(message) {
 
     if !(RegExMatch(scriptName, "^\d+$") || scriptName = "Main")
         return
-    return
+
+    if !(guiName = "" || guiName = "StatusMessage" || guiName = "NoEligibleAccount")
+        return
+
+    iniPath := session.get("scriptIniFile")
+    if (iniPath = "")
+        return
+
+    try {
+        low := message
+        StringLower, low, low
+        newUiState := ""
+        if (InStr(low, "pausing") || InStr(low, "paused"))
+            newUiState := "pausing"
+        else if (InStr(low, "no eligible accounts"))
+            newUiState := "idle"
+        if (newUiState != lastUiState) {
+            IniWrite, %newUiState%, %iniPath%, Metrics, uiState
+            lastUiState := newUiState
+        }
+    } catch {
+    }
 }
 
 SetReposition(){

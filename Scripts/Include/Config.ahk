@@ -213,41 +213,76 @@
         }
     }
 
-    saveConfigToSettings(configType := "ALL"){
-        if(configType = "ALL"){
-            this.removeUnknownPackSettings()
-            FileDelete, % this.settingsFile
-
-            For configKey, configValue in this.botConfigs["UserSettings"].Clone() {
-                For sectionName, configObj in this.botConfigs {
-                    if(sectionName = "UserSettings")
-                        continue
-
-                    if(this.botConfigs[sectionName].HasKey(configKey)){
-                        this.botConfigs["UserSettings"].Delete(configKey)
-                        break
-                    }
-                }
-            }
-
-            For idx, configObj in this.botConfigs {
-                this.writeConfigFile(idx)
-            }
-
-            return
+    acquireSettingsLock(timeoutMs := 5000) {
+        hMutex := DllCall("CreateMutex", "Ptr", 0, "Int", false, "Str", "Local\PTCGPB_SettingsIni", "Ptr")
+        if (!hMutex)
+            return 0
+        waitResult := DllCall("WaitForSingleObject", "Ptr", hMutex, "UInt", timeoutMs, "UInt")
+        if (waitResult != 0 && waitResult != 0x80) {
+            DllCall("CloseHandle", "Ptr", hMutex)
+            return 0
         }
-        else
-            this.writeConfigFile(configType)
+        return hMutex
     }
 
-    writeConfigFile(sectionName := "UserSettings"){
+    releaseSettingsLock(hMutex) {
+        if (!hMutex)
+            return
+        DllCall("ReleaseMutex", "Ptr", hMutex)
+        DllCall("CloseHandle", "Ptr", hMutex)
+    }
+
+    saveConfigToSettings(configType := "ALL"){
+        hLock := this.acquireSettingsLock(5000)
+        try {
+            if(configType = "ALL"){
+                this.removeUnknownPackSettings()
+
+                For configKey, configValue in this.botConfigs["UserSettings"].Clone() {
+                    For sectionName, configObj in this.botConfigs {
+                        if(sectionName = "UserSettings")
+                            continue
+
+                        if(this.botConfigs[sectionName].HasKey(configKey)){
+                            this.botConfigs["UserSettings"].Delete(configKey)
+                            break
+                        }
+                    }
+                }
+
+                tmpFile := this.settingsFile . "." . DllCall("GetCurrentProcessId", "UInt") . "." . DllCall("GetTickCount64", "Int64") . ".tmp"
+                if (FileExist(tmpFile))
+                    FileDelete, %tmpFile%
+                For idx, configObj in this.botConfigs {
+                    this.writeConfigFile(idx, tmpFile, true)
+                }
+                if (FileExist(tmpFile)) {
+                    Loop, 10 {
+                        FileMove, %tmpFile%, % this.settingsFile, 1
+                        if (!ErrorLevel)
+                            break
+                        Sleep, % (20 * A_Index)
+                    }
+                    if (FileExist(tmpFile))
+                        FileDelete, %tmpFile%
+                }
+                return
+            }
+            else
+                this.writeConfigFile(configType, this.settingsFile, false)
+        } finally {
+            this.releaseSettingsLock(hLock)
+        }
+    }
+
+    writeConfigFile(sectionName := "UserSettings", targetFile := "", appendSpacer := false){
         writeCount := 0
-        settingsFile := this.settingsFile
+        settingsFile := (targetFile != "") ? targetFile : this.settingsFile
         For idx, value in this.botConfigs[sectionName] {
             IniWrite, %value%, %settingsFile%, %sectionName%, %idx%
             writeCount += 1
         }
-        if(writeCount > 0)
+        if(appendSpacer && writeCount > 0)
             FileAppend, `n, %settingsFile%
     }
 

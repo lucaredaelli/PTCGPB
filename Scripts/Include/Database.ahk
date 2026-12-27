@@ -28,6 +28,7 @@ DeviceAccountCache_Invalidate() {
 GetDeviceAccountFromXML() {
     prof := Prof_Scope(A_ThisFunc)
     global session, DeviceAccountCache
+    static xmlMissCache := {}
 
     deviceAccount := ""
 
@@ -37,29 +38,36 @@ GetDeviceAccountFromXML() {
         if (deviceAccount != "")
             return deviceAccount
 
-        targetClean := RegExReplace(session.get("accountFileName"), "^\d+P_", "")
-        targetClean := RegExReplace(targetClean, "_\d+(\([^)]+\))?\.xml$", "")
-        matchedDeviceAccount := ""
-        matchCount := 0
+        missKey := session.get("loadDir") . "|" . session.get("accountFileName")
+        if (!xmlMissCache.HasKey(missKey)) {
+            targetClean := RegExReplace(session.get("accountFileName"), "^\d+P_", "")
+            targetClean := RegExReplace(targetClean, "_\d+(\([^)]+\))?\.xml$", "")
+            matchedDeviceAccount := ""
+            matchCount := 0
 
-        Loop, Files, % session.get("loadDir") . "\*.xml"
-        {
-            currentClean := RegExReplace(A_LoopFileName, "^\d+P_", "")
-            currentClean := RegExReplace(currentClean, "_\d+(\([^)]+\))?\.xml$", "")
+            Loop, Files, % session.get("loadDir") . "\*.xml"
+            {
+                currentClean := RegExReplace(A_LoopFileName, "^\d+P_", "")
+                currentClean := RegExReplace(currentClean, "_\d+(\([^)]+\))?\.xml$", "")
 
-            if (currentClean = targetClean) {
-                matchCount++
-                fallbackPath := session.get("loadDir") . "\" . A_LoopFileName
-                fallbackDeviceAccount := AccountMetadata_GetDeviceAccountFromFile(fallbackPath)
-                if (fallbackDeviceAccount != "")
-                    matchedDeviceAccount := fallbackDeviceAccount
+                if (currentClean = targetClean) {
+                    matchCount++
+                    fallbackPath := session.get("loadDir") . "\" . A_LoopFileName
+                    fallbackDeviceAccount := AccountMetadata_GetDeviceAccountFromFile(fallbackPath)
+                    if (fallbackDeviceAccount != "")
+                        matchedDeviceAccount := fallbackDeviceAccount
+                }
             }
-        }
 
-        if (matchCount = 1 && matchedDeviceAccount != "")
-            return matchedDeviceAccount
-        if (matchCount > 1)
-            LogWarn("Ambiguous XML match for " . session.get("accountFileName") . " in " . session.get("loadDir") . "; falling back to current device XML.")
+            if (matchCount = 1 && matchedDeviceAccount != "")
+                return matchedDeviceAccount
+            if (matchCount > 1)
+                LogWarn("Ambiguous XML match for " . session.get("accountFileName") . " in " . session.get("loadDir") . "; falling back to current device XML.")
+
+            if (xmlMissCache.Count() > 500)
+                xmlMissCache := {}
+            xmlMissCache[missKey] := true
+        }
     }
 
     if (DeviceAccountCache != "")
@@ -74,7 +82,7 @@ GetDeviceAccountFromXML() {
     adbWriteRaw("cp -f /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml /sdcard/deviceAccount.xml")
     Sleep, 500
 
-    RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . tempPath . """",, Hide
+    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . tempPath . """",, Hide UseErrorLevel
 
     Sleep, 500
 
@@ -260,7 +268,7 @@ SaveCroppedImage(sourceFile, destFile, x, y, w, h) {
 ;-------------------------------------------------------------------------------
 LogShinedustToDatabase(shinedustValue) {
     prof := Prof_Scope(A_ThisFunc)
-    global session
+    global session, shinedustValueGlobal, shinedustDeviceAccountGlobal
 
     shinedustValueClean := StrReplace(shinedustValue, ",", "")
 
@@ -271,13 +279,16 @@ LogShinedustToDatabase(shinedustValue) {
     }
 
     deviceAccount := GetDeviceAccountFromXML()
-    if (deviceAccount != "")
+    if (deviceAccount != "") {
+        shinedustValueGlobal := shinedustValueClean + 0
+        shinedustDeviceAccountGlobal := deviceAccount
         AccountMetadata_SetShinedust(deviceAccount, shinedustValueClean, session.get("scriptName"), session.get("accountFileName"))
+    }
 }
 
 AddShinedustToDatabase(shinedustValue) {
     prof := Prof_Scope(A_ThisFunc)
-    global session
+    global session, shinedustValueGlobal, shinedustDeviceAccountGlobal
 
     shinedustValueClean := StrReplace(shinedustValue, ",", "")
     shinedustValueClean := Trim(shinedustValueClean)
@@ -307,12 +318,17 @@ AddShinedustToDatabase(shinedustValue) {
     shinedust := AccountMetadata_NormalizeShinedust(account["shinedust"])
     currentValue := shinedust["value"] + 0
     if (currentValue < 0)
-        currentValue := 0
+        return false
 
     shinedust["value"] := currentValue + shinedustDelta
     account["shinedust"] := shinedust
 
-    return AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+    saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+    if (saved) {
+        shinedustValueGlobal := shinedust["value"]
+        shinedustDeviceAccountGlobal := deviceAccount
+    }
+    return saved
 }
 
 ;-------------------------------------------------------------------------------

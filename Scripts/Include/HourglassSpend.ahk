@@ -1,3 +1,12 @@
+HourglassSpend_ReadPackHourglasses() {
+    if (!IsFunc("GetPtcgpbBalances"))
+        return -1
+    bal := GetPtcgpbBalances()
+    if (!IsObject(bal) || !bal.ok)
+        return -1
+    return bal.packHourglasses + 0
+}
+
 GetHourglassSpendTarget() {
     global botConfig
 
@@ -94,7 +103,7 @@ OpenHourglassTenPackBatch(isFirstBatch := false) {
     HourglassOpening(true, true, true)
     session.set("expectedPackOpenCount", 1)
     RecordHourglassPacksOpened()
-    return true
+    return !session.get("cantOpenMorePacks")
 }
 
 OpenHourglassSinglePack(isFirstSingle := false) {
@@ -132,13 +141,22 @@ SpendAllHourglassInject13P_SinglesOnly() {
         OpenHourglassSinglePack(false)
 }
 
-SpendAllHourglassInject13P() {
+SpendAllHourglassInject13P(initialPackHg := -1) {
     global botConfig, session
 
     InitHourglassSpendSession()
     tenPack := HourglassTenPackOpeningEnabled()
+    packHg := initialPackHg
 
     if (!tenPack) {
+        GoToMain()
+        session.set("cantOpenMorePacks", 0)
+        SpendAllHourglassInject13P_SinglesOnly()
+        return
+    }
+
+    if (packHg >= 0 && packHg < 120) {
+        LogInfo("Skipping 10-pack hourglass attempt (RAM packHourglasses=" . packHg . " < 120); using singles")
         GoToMain()
         session.set("cantOpenMorePacks", 0)
         SpendAllHourglassInject13P_SinglesOnly()
@@ -149,14 +167,27 @@ SpendAllHourglassInject13P() {
     session.set("cantOpenMorePacks", 0)
     firstSingleNeeded := true
 
+    failedTenPack := false
     if (GetHourglassSpendRemaining() >= 10) {
-        OpenHourglassTenPackBatch(true)
+        if (OpenHourglassTenPackBatch(true)) {
+            packHg := HourglassSpend_ReadPackHourglasses()
+            if (packHg >= 0 && packHg < 12)
+                return
+        } else {
+            failedTenPack := true
+        }
         firstSingleNeeded := false
     }
 
     while (CanContinueHourglassSpend()) {
-        if (HourglassTenPackOpeningEnabled() && GetHourglassSpendRemaining() >= 10) {
-            OpenHourglassTenPackBatch(false)
+        if (HourglassTenPackOpeningEnabled() && GetHourglassSpendRemaining() >= 10 && (packHg < 0 || packHg >= 120)) {
+            if (OpenHourglassTenPackBatch(false)) {
+                packHg := HourglassSpend_ReadPackHourglasses()
+                if (packHg >= 0 && packHg < 12)
+                    return
+            } else {
+                failedTenPack := true
+            }
             firstSingleNeeded := false
         } else {
             OpenHourglassSinglePack(firstSingleNeeded)
@@ -164,7 +195,7 @@ SpendAllHourglassInject13P() {
         }
     }
 
-    if (!session.get("cantOpenMorePacks"))
+    if (!failedTenPack || !session.get("cantOpenMorePacks"))
         return
 
     ResetTenPackFallbackState()
@@ -184,12 +215,19 @@ SpendAllHourglass() {
 
     LogInfo("Spending hourglasses | packs=" . (botConfig.get("spendHourglassPackCount") > 0 ? botConfig.get("spendHourglassPackCount") : "all"))
 
+    packHg := HourglassSpend_ReadPackHourglasses()
+    if (packHg >= 0 && packHg < 12) {
+        LogInfo("Skipping hourglass spend (RAM packHourglasses=" . packHg . " < 12)")
+        return
+    }
+
     if (botConfig.get("deleteMethod") = "Inject 13P+") {
-        SpendAllHourglassInject13P()
+        SpendAllHourglassInject13P(packHg)
         return
     }
 
     InitHourglassSpendSession()
+    session.set("cantOpenMorePacks", 0)
     GoToMain()
 
     SelectPack("HGPack")

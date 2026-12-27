@@ -147,6 +147,23 @@ TerminateHelper() {
     adbWriteRaw("pkill -f '[p]tcgpb' 2>/dev/null")
 }
 
+DedupePackList(rawPack) {
+    out := ""
+    seen := {}
+    Loop, Parse, rawPack, `,
+    {
+        tok := Trim(A_LoopField)
+        if (tok = "")
+            continue
+        key := "_" . tok
+        if (seen.HasKey(key))
+            continue
+        seen[key] := true
+        out .= (out != "" ? ", " : "") . tok
+    }
+    return out
+}
+
 ParsePackResultOutput(output) {
     output := StrReplace(output, "`r")
     output := Trim(output, "`n")
@@ -171,7 +188,7 @@ ParsePackResultOutput(output) {
             break
 
         cardsLine := Trim(rawLines[idx])
-        pullPack := Trim(rawLines[idx + 1])
+        pullPack := DedupePackList(Trim(rawLines[idx + 1]))
         rarityLine := Trim(rawLines[idx + 2])
         shinedustLine := Trim(rawLines[idx + 3])
 
@@ -183,16 +200,22 @@ ParsePackResultOutput(output) {
         }
 
         pullRarity := []
-        for _, val in StrSplit(rarityLine, ",") {
-            rTok := Trim(val)
-            if (rTok != "")
-                pullRarity.Push(rTok + 0)
+        Loop, Parse, rarityLine, `,
+        {
+            rTok := Trim(A_LoopField)
+            pullRarity.Push(RegExMatch(rTok, "^\d+$") ? (rTok + 0) : 0)
         }
 
-        if (pullCards.Length() = 0 || pullRarity.Length() = 0)
+        if (pullCards.Length() = 0)
             break
 
-        pullShinedust := shinedustLine + 0
+        ; Pad or trim pullRarity so multi-pull flattening never shifts indices across pulls.
+        while (pullRarity.Length() < pullCards.Length())
+            pullRarity.Push(0)
+        while (pullRarity.Length() > pullCards.Length())
+            pullRarity.Pop()
+
+        pullShinedust := RegExMatch(shinedustLine, "^\d+$") ? (shinedustLine + 0) : 0
         shinedust += pullShinedust
 
         pullRaw := cardsLine . "`n" . pullPack . "`n" . rarityLine . "`n" . shinedustLine
@@ -221,6 +244,7 @@ ParsePackResultOutput(output) {
             pack .= ", "
         pack .= packName
     }
+    pack := DedupePackList(pack)
 
     return { cards: cards, pack: pack, rarity: rarity, shinedust: shinedust, raw: raw_msg, pulls: pulls }
 }
@@ -354,7 +378,7 @@ CardDetection_HasPendingGodPack() {
     return session.get("pendingGodPack")
 }
 
-CardDetection_CheckGodPackDeferred(invalidPack := false, cards := "", finalizeAccount := false) {
+CardDetection_CheckGodPackDeferred(invalidPack := false, cards := "", finalizeAccount := false, packCode := "") {
     global botConfig, session
 
     currentPackInfo := session.get("currentPackInfo")
@@ -370,7 +394,7 @@ CardDetection_CheckGodPackDeferred(invalidPack := false, cards := "", finalizeAc
     ; A god pack always consists of all its cards: 5 in standard packs, 4 in
     ; Deluxe/DeluxePackMega packs. An incomplete pack is not a GP notification,
     ; including an "Invalid" one.
-    expectedCardCount := DetectFourCardPack() ? 4 : 5
+    expectedCardCount := DetectFourCardPack(packCode) ? 4 : 5
     if (IsObject(cards)) {
         if (cards.Length() != expectedCardCount) {
             LogDebug("Instance: " . session.get("scriptName") . " | card count check failed (recognized=" . cards.Length() . ", expected=" . expectedCardCount . ")", "debug_cards.txt")
@@ -390,27 +414,6 @@ CardDetection_CheckGodPackDeferred(invalidPack := false, cards := "", finalizeAc
     }
 
     session.set("keepAccount", true)
-
-    ; A god pack always consists of all its cards: 5 in standard packs, 4 in
-    ; Deluxe/DeluxePackMega packs. A different count means it cannot be verified.
-    if (IsObject(cards)) {
-        expectedCardCount := DetectFourCardPack() ? 4 : 5
-        if (cards.Length() != expectedCardCount) {
-            LogDebug("Instance: " . session.get("scriptName") . " | card count check failed (recognized=" . cards.Length() . ", expected=" . expectedCardCount . ")", "debug_cards.txt")
-            CreateStatusMessage("Card count check failed...",,,, false)
-            invalidPack := true
-        }
-    } else {
-        totalCardsInPack := currentPackInfo["totalCardsInPack"]
-        classifiedCards := 0
-        For rarityName, rarityCount in currentPackInfo["TypeCount"]
-            classifiedCards += rarityCount
-        if (totalCardsInPack != "" && (classifiedCards != totalCardsInPack || (totalCardsInPack != 4 && totalCardsInPack != 5))) {
-            LogDebug("Instance: " . session.get("scriptName") . " | card count check failed (classified=" . classifiedCards . ", expected=" . totalCardsInPack . ")", "debug_cards.txt")
-            CreateStatusMessage("Card count check failed...",,,, false)
-            invalidPack := true
-        }
-    }
 
     if (!invalidPack) {
         tempStarCount := currentPackInfo["TypeCount"]["fullart"] + currentPackInfo["TypeCount"]["rainbow"] + currentPackInfo["TypeCount"]["trainer"]
@@ -558,9 +561,17 @@ CheckPack(stopEarly := false) {
 
     if (!multiPullResult) {
         ; Wait for cards to render before checking.
+        loadWaitStart := TickNow()
         Loop {
             if (CheckCardLoading(totalCardsInPack))
                 break
+            ErrorCheckInScreen(0)
+            if (isTerminatePTCGPAppByADBShell())
+                break
+            if ((TickNow() - loadWaitStart) >= 45000) {
+                LogWarn("CheckPack: CheckCardLoading timed out after 45s", "debug_cards.txt")
+                break
+            }
             Delay(1)
         }
         Delay(1)
@@ -669,20 +680,18 @@ CheckPack(stopEarly := false) {
     synthPackInfo["TypeCount"]["crown"]     := foundCrown
     session.set("currentPackInfo", synthPackInfo)
 
-    if (foundInvalid && botConfig.get("InvalidCheck")) {
-        logMessage := "Instance: " . session.get("scriptName") " | Invalid"
-        LogDebug(logMessage, "debug_cards.txt")
-        ; Skip invalid packs if invalidcheck is active
-        return
-    }
-
     if (foundInvalid) {
         logMessage := "Instance: " . session.get("scriptName") " | Doing Invalid Check"
         LogDebug(logMessage, "debug_cards.txt")
         ; Pack is invalid...
-        foundInvalidGP := CardDetection_CheckGodPackDeferred(true, cards, false) ; GP is never ignored
+        foundInvalidGP := CardDetection_CheckGodPackDeferred(true, cards, false, pack) ; GP is never ignored
 
-        if (foundInvalidGP){
+        if (foundInvalidGP)
+            return
+        if (botConfig.get("InvalidCheck")) {
+            logMessage := "Instance: " . session.get("scriptName") " | Invalid"
+            LogDebug(logMessage, "debug_cards.txt")
+            ; Skip invalid non-GP packs if InvalidCheck is active
             return
         }
         if (!foundInvalidGP) {
@@ -706,7 +715,7 @@ CheckPack(stopEarly := false) {
     }
 
     ; Check for god pack. if found we know its not invalid
-    session.set("foundGP", CardDetection_CheckGodPackDeferred(false, cards, true))
+    session.set("foundGP", CardDetection_CheckGodPackDeferred(false, cards, true, pack))
 
     if (session.get("foundGP")) {
         return
@@ -772,9 +781,17 @@ CheckPackFallback(detectedCardCount := 0) {
     }
 
     ; Wait for cards to render before checking.
+    loadWaitStart := TickNow()
     Loop {
         if (CheckCardLoading(totalCardsInPack))
             break
+        ErrorCheckInScreen(0)
+        if (isTerminatePTCGPAppByADBShell())
+            break
+        if ((TickNow() - loadWaitStart) >= 45000) {
+            LogWarn("CheckPackFallback: CheckCardLoading timed out after 45s", "debug_cards.txt")
+            break
+        }
         Delay(1)
     }
     Delay(1)

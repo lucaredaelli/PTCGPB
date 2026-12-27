@@ -122,7 +122,7 @@
 
     isExistNeedleInScreen(winTitle){
         existResult := 0
-        hwnd := getMuMuHwnd(winTitle . " ahk_class Qt5156QWindowIcon")
+        hwnd := getMuMuHwnd(winTitle)
 
         Loop, 2{
             currentNeedleCoords := Object()

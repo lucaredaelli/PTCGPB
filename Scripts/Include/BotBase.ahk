@@ -318,15 +318,16 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
     }
     DeadCheck := 0
     IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
+    writeLastActivityEpoch(session.get("scriptName"), 0)
     createAccountList(session.get("scriptName"))
     CleanupBeforeExit()
-    SafeReload()
+    SafeReload("DeadCheck recovery complete")
 } else if(DeadCheck = 1 && botConfig.get("deleteMethod") = "Create Bots (13P)") {
     CreateStatusMessage("New account creation is stuck! Deleting account...")
     Delay(5)
     menuDeleteStart()
     CleanupBeforeExit()
-    SafeReload()
+    SafeReload("Create Bots stuck delete")
 } else {
     ; in injection mode, we dont need to reload
 
@@ -386,16 +387,47 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         }
 
         session.set("VRAMUsage", GetVRAMByScriptName(session.get("scriptName")))
-        if(session.get("VRAMUsage").Usage > 1){
-            LogInfo("[" . A_ScriptName . "] GPU usage exceeds the threshold and restarts. VRAM Usage(" . session.get("VRAMUsage").Mode . "): " . session.get("VRAMUsage").Usage . " GB", "Restart.txt")
-            CreateStatusMessage("Restarting Instance...",,,, false)
-            restartInstance()
-            RefreshAdbConnectionAfterInstanceRestart(45000)
-            DirectlyPositionWindow()
-            RestoreMuMuCoverWindow(GetMuMuCoverWindowForMaintenance(session.get("winTitle")), session.get("winTitle"))
-            CreateStatusMessage("Restart complete!",,,, false)
-            LogInfo("[" . A_ScriptName . "] Restart complete!", "Restart.txt")
-            session.set("loadedAccount", false)
+        if (session.get("VRAMUsage").Usage > 1) {
+            vramBefore := session.get("VRAMUsage")
+            LogInfo("[" . A_ScriptName . "] VRAM above threshold (" . vramBefore.Usage . " GB, mode=" . vramBefore.Mode . "). Attempting soft cleanup before restart...", "Restart.txt")
+            CreateStatusMessage("Trimming VRAM...",,,, false)
+            vramAfter := TryTrimInstanceVRAM()
+            if (!IsObject(vramAfter)) {
+                Sleep, 1000
+                vramAfter := GetVRAMByScriptName(session.get("scriptName"))
+            }
+            if (!IsObject(vramAfter)) {
+                LogWarn("[" . A_ScriptName . "] VRAM re-measure returned no sample after soft cleanup; skipping VM restart.", "Restart.txt")
+                if (!session.get("injectMethod"))
+                    startPTCGPApp()
+            } else if (vramAfter.Usage <= 1) {
+                session.set("VRAMUsage", vramAfter)
+                freedGb := Round(vramBefore.Usage - vramAfter.Usage, 2)
+                LogInfo("[" . A_ScriptName . "] VRAM soft cleanup succeeded (skipped restart): " . vramBefore.Usage . " -> " . vramAfter.Usage . " GB (freed " . freedGb . " GB)", "Restart.txt")
+                CreateStatusMessage("VRAM trimmed (" . vramAfter.Usage . " GB)",,,, false)
+                if (!session.get("injectMethod"))
+                    startPTCGPApp()
+            } else {
+                LogInfo("[" . A_ScriptName . "] VRAM still above threshold after soft cleanup (" . vramAfter.Usage . " GB). Restarting instance as last resort.", "Restart.txt")
+                CreateStatusMessage("Restarting Instance...",,,, false)
+                restartInstance()
+                if (!RefreshAdbConnectionAfterInstanceRestart(45000)) {
+                    LogWarn("[" . A_ScriptName . "] ADB reconnect failed after VRAM restart; retrying once.", "Restart.txt")
+                    if (!RefreshAdbConnectionAfterInstanceRestart(45000)) {
+                        CleanupBeforeExit()
+                        SafeReload("ADB reconnect failed after VRAM restart")
+                    }
+                }
+                session.set("ptcgpAppPid", "")
+                session.set("currentGameSpeed", 0)
+                session.set("speedMenuUsed", false)
+                session.set("VRAMUsage", GetVRAMByScriptName(session.get("scriptName")))
+                DirectlyPositionWindow()
+                RestoreMuMuCoverWindow(GetMuMuCoverWindowForMaintenance(session.get("winTitle")), session.get("winTitle"))
+                CreateStatusMessage("Restart complete!",,,, false)
+                LogInfo("[" . A_ScriptName . "] Restart complete!", "Restart.txt")
+                session.set("loadedAccount", false)
+            }
         }
 
         resetShowcaseLikesIfNewCycle()
@@ -427,6 +459,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                         CleanupBeforeExit()
                         ExitApp
                     }
+                    writeLastActivityEpoch(session.get("scriptName"), 4000)
                     Sleep, 60000  ; 1 minute
                     continue  ; Go back to start of loop to check again
                 } else {
@@ -607,6 +640,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             continue
         }
         if(botConfig.get("deleteMethod") = "Rename Account") {
+            writeLastActivityEpoch(session.get("scriptName"), 4000)
             if (!AccountRename_CanRenameCurrentAccount()) {
                 LogInfo("Rename skipped (account age or rename cooldown) | account=" . session.get("accountFileName"))
                 CreateStatusMessage("Rename Account`nSkipped (age/rename cooldown)",,,, false)
@@ -650,8 +684,10 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         if(botConfig.get("deleteMethod") = "Inject Wonderpick 96P+"){
             if(session.get("friendsAdded") == false){
+                homeWaitStart := A_TickCount
                 Loop {
-                    if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0))
+                    homeWaitSec := (A_TickCount - homeWaitStart) // 1000
+                    if(FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, homeWaitSec))
                         break
                     else{
                         adbClick_wbb(40, 516)
@@ -1235,16 +1271,8 @@ FindOrLoseImage(needleName := "DEFAULT", EL := 1, safeTime := 0, searchVariation
         ; ImageSearch within the region
         vRet := ImageSearchClient(pNeedle, 30, 331, 50, 449, searchVariation, vPosXY)
         if (vRet = 1) {
-            adbWriteRaw("rm -rf /data/data/jp.pokemon.pokemontcgp/cache/*") ; clear cache
-            waitadb()
-            CreateStatusMessage("Loaded deleted account. Deleting XML...",,,, false)
-            if(session.get("loadedAccount")) {
-                FileDelete, % session.get("loadedAccount")
-                IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
-            }
-            LogInfo("Restarted game. Reason: No save data found")
-            CleanupBeforeExit()
-            SafeReload("No save data found")
+            procError_NoSaveData()
+            return false
         }
     }
 
@@ -1373,16 +1401,8 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
             ; ImageSearch within the region
             vRet := ImageSearchClient(pNeedle, 30, 331, 50, 449, searchVariation, vPosXY)
             if (vRet = 1) {
-                adbWriteRaw("rm -rf /data/data/jp.pokemon.pokemontcgp/cache/*") ; clear cache
-                waitadb()
-                CreateStatusMessage("Loaded deleted account. Deleting XML...",,,, false)
-                if(session.get("loadedAccount")) {
-                    FileDelete, % session.get("loadedAccount")
-                    IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
-                }
-                LogInfo("Restarted game. Reason: No save data found")
-                CleanupBeforeExit()
-                SafeReload("No save data found")
+                procError_NoSaveData()
+                return false
             }
         }
 
@@ -1492,8 +1512,15 @@ DirectlyPositionWindow() {
 restartGameInstance(reason, RL := true) {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session, DeadCheck
-    session.set("currentGameSpeed", 0)
+    static flushingGp := false
     isStuck := InStr(reason, "Stuck")
+    if (isStuck && !flushingGp && IsFunc("CardDetection_HasPendingGodPack") && Func("CardDetection_HasPendingGodPack").Call()) {
+        flushingGp := true
+        try Func("CardDetection_FlushPendingGodPack").Call()
+        flushingGp := false
+        return
+    }
+    session.set("currentGameSpeed", 0)
 
     if (Debug)
         CreateStatusMessage("Restarting game reason:`n" . reason)
@@ -2004,7 +2031,7 @@ GoToMain() {
             Loop, {
                 adbInputEvent("111") ;send ESC
                 Delay(3)
-
+                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
                 if(FindOrLoseImage("Common_ShopButtonInMain", 0, failSafeTime))
                     break
             }
@@ -2079,6 +2106,18 @@ GiftPostRunNeedsHomeUi(postRunHomeWorkDone := false) {
         return true
 
     return false
+}
+
+TryTrimInstanceVRAM() {
+    global session
+    closePTCGPApp()
+    session.set("ptcgpAppPid", "")
+    session.set("currentGameSpeed", 0)
+    session.set("speedMenuUsed", false)
+    adbWriteRaw("am kill-all")
+    adbWriteRaw("am send-trim-memory com.android.systemui COMPLETE")
+    Sleep, 1500
+    return GetVRAMByScriptName(session.get("scriptName"))
 }
 
 #Include %A_ScriptDir%\Include\HelpTooltip.ahk

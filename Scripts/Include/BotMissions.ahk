@@ -506,11 +506,11 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
         }
     }
 
-    ; --- Elite Deck restart: finish claim then re-run for remaining rewards ---
+    ; --- Elite Deck restart: FinishEliteDeckClaim is currently disabled (no-op) ---
     if (eliteDeckRestart && eliteDeckClaim && HelperHasCardResult()) {
-        eliteDeckResult := ReadEliteDeckResult(45)
-        FinishEliteDeckClaim(eliteDeckResult)
-        return ClaimAllMissionRewards(false, claimSpecial, accountMeta, true)
+        LogWarn("Missions: FinishEliteDeckClaim is disabled; dismissing reveal and finalizing metadata", "ADB.txt")
+        TerminateHelper()
+        SkipCardReveal()
     }
 
     if (missionCardWatcherStarted) {
@@ -2202,6 +2202,13 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             changedWindow := 0
             continue
         }
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+        CreateStatusMessage("Get reward event: " . specialEventName . "`n(" . failSafeTime . "/45 seconds)")
+        if (failSafeTime > 45) {
+            if (!specialEventObj.isEliteDeck)
+                eventResult[specialEventName] := true
+            return false
+        }
         if (A_Index >= 2 && matchMode != "needle" && FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)) {
             SkipCardReveal()
             eventResult[specialEventName] := true
@@ -2293,14 +2300,6 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             SkipCardReveal()
             eventResult[specialEventName] := true
             return true
-        }
-
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Get reward event: " . specialEventName . "`n(" . failSafeTime . "/45 seconds)")
-        if (failSafeTime > 45) {
-            if (!specialEventObj.isEliteDeck)
-                eventResult[specialEventName] := true
-            return false
         }
     }
 }
@@ -2936,7 +2935,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
             Delay(0.6)
         }
     }
-    return (iterCount >= 8 || abortedTransient) ? -1 : 0
+    return (iterCount >= 8 || scrollCount >= 4 || abortedTransient) ? -1 : 0
 }
 
 ; Failsafe if Missions page lands on 'Deck' mission tutorial.

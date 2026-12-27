@@ -69,11 +69,13 @@ Wishlist_EnsureFresh() {
     mapSize := Wishlist_MapSize(parsedMap)
 
     if (mapSize = 0 && fileSize > 0) {
-        if (cachedSize > 0)
+        if (!RegExMatch(jsonText, "s)""cards""\s*:\s*\[\s*\]")) {
+            if (cachedSize > 0)
+                return
+            if (session.get("wishlistMtime") != mtime)
+                session.set("wishlistMtime", "")
             return
-        if (session.get("wishlistMtime") != mtime)
-            session.set("wishlistMtime", "")
-        return
+        }
     }
 
     session.set("wishlistMap", parsedMap)

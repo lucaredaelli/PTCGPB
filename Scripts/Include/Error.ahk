@@ -54,11 +54,12 @@ procError_Common(){
 }
 
 procError_Cache(){
-    global botConfig
+    global botConfig, g_scriptPaused, session
     static lastClickAttempt := 0
 
-    if (lastClickAttempt = 0 || A_TickCount - lastClickAttempt > 30000) {
-        lastClickAttempt := A_TickCount
+    nowTick := DllCall("GetTickCount64", "Int64")
+    if (lastClickAttempt = 0 || nowTick - lastClickAttempt > 30000) {
+        lastClickAttempt := nowTick
         CreateStatusMessage("Cache error detected. Clicking X to close popup...",,,, false)
         adbClick_wbb(137, 430)
         Sleep, 2500
@@ -68,7 +69,13 @@ procError_Cache(){
     if(botConfig.get("heartBeatOwnerWebHookURL") != "")
         LogToDiscord(A_ScriptName . " It appears a cache deletion error message appeared on the instance, and the X close click did not recover it. Delete the instance, then copy it and reload the script.",, true,,, botConfig.get("heartBeatOwnerWebHookURL"))
 
-    Pause, On
+    g_scriptPaused := true
+    CreateStatusMessage("Pausing...",,,, false)
+    if (IsObject(session) && session.get("scriptIniFile") != "")
+        IniWrite, pausing, % session.get("scriptIniFile"), Metrics, uiState
+    if (fn := Func("UpdatePauseButtonVisual"))
+        fn.Call()
+    Pause, On, 1
     return
 }
 

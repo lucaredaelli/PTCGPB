@@ -262,8 +262,9 @@ GetShinedust() {
     shinedustValue := output + 0
     LogDebug("GetShinedust read " . shinedustValue . " for " . session.get("accountFileName"))
     if (shinedustValue > 0) {
-        global shinedustValueGlobal
+        global shinedustValueGlobal, shinedustDeviceAccountGlobal
         shinedustValueGlobal := shinedustValue
+        shinedustDeviceAccountGlobal := IsFunc("GetDeviceAccountFromXML") ? GetDeviceAccountFromXML() : ""
         LogShinedustToDatabase(shinedustValue)
     }
     return shinedustValue

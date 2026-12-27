@@ -126,7 +126,8 @@ global frWindowCount := 0
 FriendRequestRateLimit_Gate() {
     global frWindowStart, frWindowCount, session
 
-    if (frWindowStart && (A_TickCount - frWindowStart) >= 60000) {
+    nowTick := TickNow()
+    if (frWindowStart && (nowTick - frWindowStart) >= 60000) {
         frWindowStart := 0
         frWindowCount := 0
     }
@@ -134,7 +135,7 @@ FriendRequestRateLimit_Gate() {
         return
 
     Loop {
-        remaining := Ceil((60000 - (A_TickCount - frWindowStart)) / 1000)
+        remaining := Ceil((60000 - (TickNow() - frWindowStart)) / 1000)
         if (remaining <= 0)
             break
         CreateStatusMessage("Friend request limit (10/60s)`nNext slot in " . remaining . "s")
@@ -150,7 +151,7 @@ FriendRequestRateLimit_Record() {
     global frWindowStart, frWindowCount
 
     if (!frWindowStart)
-        frWindowStart := A_TickCount
+        frWindowStart := TickNow()
     frWindowCount += 1
 }
 
@@ -494,7 +495,7 @@ AddFriends(renew := false, getFC := false) {
             writeLastActivityEpoch(session.get("scriptName"), 4000)
         }
     }
-    clearLastActivityEpoch(session.get("scriptName"))
+    writeLastActivityEpoch(session.get("scriptName"), 0)
     return n ;return added friends so we can dynamically update the .txt in the middle of a run without leaving friends at the end
 
     WaitAfterFriendRequestSend:
@@ -765,7 +766,7 @@ RemoveFriends(allowStopExit := true) {
     ; Exit friend removal process
     CreateStatusMessage("Friend removal completed. Processed " . friendsProcessed . " friends. Returning to main...",,,, false)
     LogInfo("RemoveFriends complete | account=" . cleanupAccount . " | processed=" . friendsProcessed . " | DeadCheckBeforeClear=" . DeadCheck)
-    clearLastActivityEpoch(session.get("scriptName"))
+    writeLastActivityEpoch(session.get("scriptName"), 0)
     DeadCheck := 0
     IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
     ClearFriendCleanupPending()
@@ -819,9 +820,10 @@ interceptErrorCheck(actionType){
         adbClick_wbb(46, 299)
     else
         adbClick_wbb(137, 380)
-    CreateStatusMessage("An error occurred while processing friends. Restarting.`n(" . failSafeTime . "/45 seconds)")
+    CreateStatusMessage("An error occurred while processing friends. Restarting...")
     Delay(1)
     ReEnterSocial(actionType)
+    interceptProc := priorIntercept
     return true
 }
 

@@ -112,12 +112,12 @@ Loop {
         Gui, ToolBar:Add, Button, x3   y3 w52 h24 vToolbarBtnReload gReloadScript BackgroundTrans, Reload
         Gui, ToolBar:Add, Button, x57  y3 w52 h24 vToolbarBtnPause gTogglePauseScript BackgroundTrans, Pause
         Gui, ToolBar:Add, Button, x111 y3 w52 h24 vToolbarBtnGpTest gTestScript hwndhGPTestButton BackgroundTrans, GP Test
-        Gui, ToolBar:Add, Button, x165 y3 w52 h24 vToolbarBtnImport gImportCollectionScript BackgroundTrans, Import
+        Gui, ToolBar:Add, Button, x165 y3 w52 h24 vToolbarBtnImport gImportCollectionScript BackgroundTrans, Sync
         Gui, ToolBar:Add, Button, x219 y3 w52 h24 vToolbarBtnStop gStopScript BackgroundTrans, Stop
         g_HelpTT["ToolbarBtnReload"] := "Reload Main (Shift+F5)"
         g_HelpTT["ToolbarBtnPause"] := "Pause / Resume Main (Shift+F6)"
         g_HelpTT["ToolbarBtnGpTest"] := "Run / Stop GP Test (Shift+F9)"
-        g_HelpTT["ToolbarBtnImport"] := "Import Collection"
+        g_HelpTT["ToolbarBtnImport"] := "Sync Collection"
         g_HelpTT["ToolbarBtnStop"] := "Stop Main options (Shift+F10)"
         gpTestButtonHwnd := hGPTestButton
         Ui_ApplyDarkTheme("ToolBar")
@@ -634,6 +634,11 @@ SaveStuckScreenshot(reason) {
     safeReason := RegExReplace(reason, "[\\/:*?""<>|]", "_")
     safeReason := RegExReplace(safeReason, "\s+", "_")
     safeReason := SubStr(safeReason, 1, 80)
+
+    if (IsFunc("ShouldSkipDuplicateStuckScreenshot") && ShouldSkipDuplicateStuckScreenshot(session.get("scriptIniFile"), safeReason, 300)) {
+        LogDebug("Skipped duplicate stuck screenshot (cooldown active): " . safeReason)
+        return
+    }
     filePath := fileDir . "\" . A_Now . "_inst" . session.get("scriptName") . "_" . safeReason . ".png"
 
     hWnd := getMuMuHwnd(session.get("winTitle"))
@@ -645,6 +650,8 @@ SaveStuckScreenshot(reason) {
         Gdip_SaveBitmapToFile(pBitmap, filePath)
         Gdip_DisposeImage(pBitmap)
         LogInfo("Saved stuck screenshot: " . filePath)
+        if (IsFunc("PruneDirectoryByAgeAndCount"))
+            PruneDirectoryByAgeAndCount(fileDir, "*.png", 168, 200)
     }
 }
 
@@ -875,7 +882,7 @@ VipTrimGuiEscape:
 return
 
 ImportCollectionScript:
-    LogUserAction("Import collection")
+    LogUserAction("Sync collection")
     ImportMainCollection(session.get("scriptName"))
 return
 
@@ -1075,8 +1082,13 @@ GetNeedle(Path) {
         return NeedleBitmaps[Path]
     } else {
         pNeedle := Gdip_CreateBitmapFromFile(Path)
-        NeedleBitmaps[Path] := pNeedle
-        return pNeedle
+        needleObj := Object()
+        needleObj.Path := Path
+        pathsplit := StrSplit(Path, "\")
+        needleObj.Name := pathsplit[pathsplit.MaxIndex()]
+        needleObj.needle := pNeedle
+        NeedleBitmaps[Path] := needleObj
+        return needleObj
     }
 }
 
@@ -1420,7 +1432,7 @@ FavoriteVipFriends() {
                     rateLimitHit := false
                     if (!ClickFriendRemoveConfirmButton()) {
                         CreateStatusMessage("Remove button not found after alternate clicks. Skipping removal.",,,, false)
-                        continue 2
+                        break
                     }
                     removeWaitStart := A_TickCount
                     interceptProc := true
@@ -2099,20 +2111,13 @@ MatchFriendAccounts(friend1, friend2, ByRef similarityScore := 1) {
     ; ------------------------------------------------------------------------------
     if (friend1.Code != "" && friend2.Code != "") {
         similarityScore := SimilarityScore(friend1.Code, friend2.Code)
-        if (similarityScore > 0.6)
-            return true
+        return (similarityScore >= 0.85)
     }
+    if (friend1.Code != "" || friend2.Code != "")
+        return false
     if (friend1.Name != "" && friend2.Name != "") {
         similarityScore := SimilarityScore(friend1.Name, friend2.Name)
-        if (similarityScore > 0.8) {
-            if (friend1.Code != "" && friend2.Code != "") {
-                similarityScore := (SimilarityScore(friend1.Code, friend2.Code) + SimilarityScore(friend1.Name, friend2.Name)) / 2
-                if (similarityScore > 0.7)
-                    return true
-            }
-            else
-                return true
-        }
+        return (similarityScore > 0.85)
     }
     return false
 }

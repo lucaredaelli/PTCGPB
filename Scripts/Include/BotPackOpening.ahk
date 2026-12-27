@@ -18,7 +18,7 @@ ensureMissionUserPrefsExist() {
                 }
             }
             Delay(1)
-            failSafeTime := (A_TickCount - failSafe) // 1000
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         }
 
         FindImageAndClick("Profile_EditNameButtonIcon", 210, 140, , 200) ; Open profile/stats page and wait
@@ -333,7 +333,7 @@ SelectPack(HG := false) {
 
             adbClick_wbb(packx, packy)
             Delay(2)
-            if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, , , 1)) {
+            if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, failSafeTime, , 1) || failSafeTime >= 90) {
                 break
             }
         }
@@ -372,7 +372,7 @@ SelectPack(HG := false) {
 
                 adbClick_wbb(packx, packy)
                 Delay(2)
-                if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, , , 1)) {
+                if(FindOrLoseImage("Pack_ScrollInSelectExpansion", 1, failSafeTime, , 1) || failSafeTime >= 90) {
                     break
                 }
             }
@@ -653,8 +653,13 @@ PackOpening(tenPackOpening := false) {
         }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for Home`n(" . failSafeTime . "/45 seconds)")
-        if(failSafeTime > 45)
+        if (failSafeTime > 45) {
+            if (CardDetection_HasPendingGodPack()) {
+                CardDetection_FlushPendingGodPack()
+                return
+            }
             restartGameInstance("Stuck at Home")
+        }
     }
 
     CardDetection_FlushPendingGodPack()
@@ -866,8 +871,13 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
         }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for ConfirmPack`n(" . failSafeTime . "/45 seconds)")
-        if(failSafeTime > 45)
+        if (failSafeTime > 45) {
+            if (CardDetection_HasPendingGodPack()) {
+                CardDetection_FlushPendingGodPack()
+                return
+            }
             restartGameInstance("Stuck at ConfirmPack")
+        }
     }
 
     CardDetection_FlushPendingGodPack()

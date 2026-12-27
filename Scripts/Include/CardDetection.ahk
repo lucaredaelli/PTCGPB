@@ -39,11 +39,19 @@ DetectSixCardPack() {
 ;-------------------------------------------------------------------------------
 ; DetectFourCardPack - Detect if current pack is a 4-card Deluxe pack
 ;-------------------------------------------------------------------------------
-DetectFourCardPack() {
+DetectFourCardPack(packCode := "") {
     prof := Prof_Scope(A_ThisFunc)
     global session
-    if (SubStr(session.get("openPack"), 1, 6) = "Deluxe") {
+    if (SubStr(session.get("openPack"), 1, 6) = "Deluxe")
         return true
+    if (packCode != "") {
+        if (RegExMatch(packCode, "i)(^|,\s*)(A4b|B4b|Deluxe)"))
+            return true
+        if (IsFunc("CardName_ResolvePackDisplayName")) {
+            resolved := Func("CardName_ResolvePackDisplayName").Call(packCode)
+            if (InStr(resolved, "Deluxe"))
+                return true
+        }
     }
     return false
 }
@@ -72,6 +80,7 @@ AnalysisBorder(totalCardsInPack) {
     currentPackInfo := {"isVerified": false, "CardSlot": [], "TypeCount": {}}
     loadingBorderCoords := [[121, 269, 154, 272], [121, 297, 154, 300]]
     pBitmap := 0
+    loadWaitStart := A_TickCount
     Loop, {
         Path := A_ScriptDir . "\Needles\LoadingBox.png"
         if (FileExist(Path)) {
@@ -83,7 +92,11 @@ AnalysisBorder(totalCardsInPack) {
             if(isExistLoadingBox = 0){
                 break
             }
+            if ((A_TickCount - loadWaitStart) >= 30000)
+                break
             Sleep, 100
+        } else {
+            break
         }
     }
 
@@ -465,7 +478,7 @@ CardDetection_ResolveSavedXml(saveDir, ByRef accountFileName, expectedDeviceAcco
     if (parts.Length() < 2)
         return ""
 
-    timestampPattern := parts[2]
+    timestampPattern := parts[1]
     candidateCount := 0
     matchedCount := 0
     matchedPath := ""
@@ -590,6 +603,31 @@ CardDetection_CreateSyntheticImage(cards, highlightIds, maxCols) {
     return synthPath
 }
 
+CardDetection_FormatInteger(val) {
+    s := RegExReplace(Trim(val), "[^\d-]", "")
+    if (s = "")
+        return "0"
+    return RegExReplace(s, "\B(?=(\d{3})+(?!\d))", ",")
+}
+
+CardDetection_GetCurrentShinedust() {
+    global shinedustValueGlobal, shinedustDeviceAccountGlobal
+
+    sd := 0
+    deviceAccount := ""
+    if (IsFunc("GetDeviceAccountFromXML") && IsFunc("AccountMetadata_ReadAccountUnlocked")) {
+        deviceAccount := GetDeviceAccountFromXML()
+        if (deviceAccount != "") {
+            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+            if (IsObject(account) && IsObject(account["shinedust"]))
+                sd := account["shinedust"]["value"] + 0
+        }
+    }
+    if (sd <= 0 && shinedustValueGlobal > 0 && (deviceAccount = "" || shinedustDeviceAccountGlobal = deviceAccount))
+        sd := shinedustValueGlobal + 0
+    return (sd > 0) ? sd : 0
+}
+
 ; Posts a pack result to the S4T webhook unless silent mode is on or no webhook is set.
 ; wishlistMatches may be "" when wishlist matches are not part of the message.
 CardDetection_SendS4TDiscord(title, emoji, packName, packDetailsMessage, wishlistMatches, accountFileName, screenShot, savedXmlPath, footer := "") {
@@ -605,7 +643,11 @@ CardDetection_SendS4TDiscord(title, emoji, packName, packDetailsMessage, wishlis
         sparkle := Chr(0x2728)
         discordMessage .= sparkle . " WISHLIST: " . Wishlist_FormatNames(wishlistMatches) . " " . sparkle . "\n"
     }
-    discordMessage .= "File name: " . accountFileName . footer
+    discordMessage .= "File name: ``" . accountFileName . "``"
+    currentShinedust := CardDetection_GetCurrentShinedust()
+    if (currentShinedust > 0)
+        discordMessage .= "\nShinedust: " . CardDetection_FormatInteger(currentShinedust)
+    discordMessage .= footer
 
     xmlFileToSend := ""
     if (botConfig.get("s4tSendAccountXml") && savedXmlPath && FileExist(savedXmlPath))
@@ -738,13 +780,16 @@ CheckCardsSimple(result) {
         hasWishlist := botConfig.get("s4tWishlist") && wishlistMatches.MaxIndex() > 0
         ; Build filtered card list: only cards whose rarity is enabled in S4T settings
         filteredCards := FilterCardsByS4T(cards, rarity)
+        if ((!IsObject(filteredCards) || filteredCards.MaxIndex() = "") && hasWishlist)
+            filteredCards := FilterCardsByWishlistMatches(cards, wishlistMatches)
         ; Try to generate a synthetic image from card IDs
         synthScreenShot := ""
         if (filteredCards.MaxIndex() > 0)
             synthScreenShot := CardDetection_CreateSyntheticImage(filteredCards, hasWishlist ? Wishlist_MatchIds(wishlistMatches) : "", 6)
 
         openPack := session.get("openPack")
-        packName := (openPack != "") ? openPack : pack
+        rawPack := (pack != "") ? pack : openPack
+        packName := IsFunc("CardName_ResolvePackDisplayName") ? Func("CardName_ResolvePackDisplayName").Call(rawPack) : rawPack
         CardDetection_SendS4TDiscord("Gift Pack Opening results", Chr(0x1F381), packName, packDetailsMessage, wishlistMatches, accountFileName, synthScreenShot, savedXmlPath, "\n")
 
         ; Delete synthetic image after sending
@@ -813,7 +858,8 @@ FoundTradeableNew(foundCards, pack := "", cards := "", rarity := "", isTenPackOp
     LogToTradesDatabase(deviceAccount, cardTypes, cardCounts, screenShotFileName)
 
     statusMessage := isTenPackOpening ? "Tradeable cards found in 10-pack opening" : "Tradeable cards found"
-    packName := (openPack != "") ? openPack : pack
+    rawPack := (pack != "") ? pack : openPack
+    packName := IsFunc("CardName_ResolvePackDisplayName") ? Func("CardName_ResolvePackDisplayName").Call(rawPack) : rawPack
 
     CreateStatusMessage(statusMessage . "! Continuing...",,,, false)
 
@@ -840,7 +886,7 @@ S4T_BuildDiscordHeader(title, scriptName, packsInPool := "", packName := "", emo
 
     details := ""
     if (packsInPool != "")
-        details .= packsInPool . " packs"
+        details .= packsInPool . ((packsInPool + 0) = 1 ? " pack" : " packs")
     if (packName != "") {
         if (details != "")
             details .= separator
@@ -863,6 +909,8 @@ FilterCardsByS4T(cards, rarity) {
         return filteredCards
 
     total := cards.MaxIndex()
+    if (!total)
+        return filteredCards
     Loop, % total {
         i := A_Index
         r := rarity[i] + 0
@@ -979,6 +1027,8 @@ ProcessPendingTradeables() {
 CountOccurrences(cards, rarity, value, prefix := "") {
     count := 0
     total := cards.MaxIndex()
+    if (!total)
+        return count
 
     Loop, % total {
         i := A_Index

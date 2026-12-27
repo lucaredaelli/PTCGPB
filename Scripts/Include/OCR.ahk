@@ -279,8 +279,9 @@ CountShinedust() {
         if (RefinedOCRText(shinedustScreenshotFile, ocrX, ocrY, ocrW, ocrH, allowedChars, validPattern, shineDustValue)) {
             shineDustValue := RegExReplace(shineDustValue, "\D", "")
             if (shineDustValue != "") {
-                global shinedustValueGlobal
+                global shinedustValueGlobal, shinedustDeviceAccountGlobal
                 shinedustValueGlobal := shineDustValue
+                shinedustDeviceAccountGlobal := IsFunc("GetDeviceAccountFromXML") ? GetDeviceAccountFromXML() : ""
                 LogShinedustToDatabase(shineDustValue)
                 CreateStatusMessage("Account has " . shineDustValue . " shinedust.")
                 Sleep, 2000

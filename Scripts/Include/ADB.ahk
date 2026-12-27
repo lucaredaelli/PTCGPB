@@ -176,6 +176,7 @@ findAdbPorts() {
         IfExist, %configFolder%
         {
             ; Define paths to vm_config.json and extra_config.json
+            adbPortValue := ""
             vmConfigFile := configFolder "\vm_config.json"
             extraConfigFile := configFolder "\extra_config.json"
 
@@ -231,21 +232,28 @@ RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
 
             session.set("adbPort", newPort)
             ip := AdbAddress()
+            quotedAdb := """" . session.get("adbPath") . """"
             if (oldPort && oldAddress != ip)
-                CmdRet(session.get("adbPath") . " disconnect " . oldAddress)
+                CmdRet(quotedAdb . " disconnect " . oldAddress)
 
-            connectionResult := CmdRet(session.get("adbPath") . " connect " . ip)
+            connectionResult := CmdRet(quotedAdb . " connect " . ip)
             if (InStr(connectionResult, "connected to " . ip) || InStr(connectionResult, "already connected to " . ip)) {
-                shellResult := CmdRet(session.get("adbPath") . " -s " . ip . " shell echo ready")
+                shellResult := CmdRet(quotedAdb . " -s " . ip . " shell echo ready")
                 if (InStr(shellResult, "ready")) {
                     ADB_CloseShell()
                     session.set("adbRootCheckedPort", "")
                     session.set("adbMuMuConfigured", false)
                     session.set("ptcgpbHelperVerified", false)
-                    initializeAdbShell()
+                    session.set("ptcgpAppPid", "")
+                    session.set("currentGameSpeed", 0)
+                    session.set("speedMenuUsed", 0)
+                    isTerminatePTCGPAppByADBShell("invalidate")
+                    if (!initializeAdbShell(30000))
+                        return false
                     LogInfo("[" . A_ScriptName . "] ADB reconnected after instance restart on " . ip, "ADB.txt")
                     return true
                 }
+                CmdRet(quotedAdb . " disconnect " . ip)
             }
 
             LogDebug("[" . A_ScriptName . "] Waiting for ADB after instance restart on " . ip . ". Connection result: " . connectionResult, "ADB.txt")
@@ -270,6 +278,7 @@ ConnectAdb() {
     RetryCount := 1
     connected := false
     ip := AdbAddress() ; Specify the connection IP:port
+    quotedAdb := """" . session.get("adbPath") . """"
 
     CreateStatusMessage("Connecting to ADB...",,,, false)
     ADB_LogTrace("ConnectAdb starting ip=" . ip . " maxRetries=" . MaxRetries)
@@ -277,7 +286,7 @@ ConnectAdb() {
     Loop %MaxRetries% {
         ; Attempt to connect using CmdRet
         ADB_LogTrace("ConnectAdb attempt " . RetryCount . "/" . MaxRetries)
-        connectionResult := CmdRet(session.get("adbPath") . " connect " . ip)
+        connectionResult := CmdRet(quotedAdb . " connect " . ip)
         ADB_LogTrace("ConnectAdb result=" . Trim(connectionResult))
 
         ; Check for successful connection in the output
@@ -294,9 +303,15 @@ ConnectAdb() {
 
         if !connected {
             ADB_LogTrace("ConnectAdb disconnect/reconnect cycle starting")
-            disconnectionResult := CmdRet(session.get("adbPath") . " disconnect " . AdbAddress())
-            connectionResult := CmdRet(session.get("adbPath") . " connect " . AdbAddress())
+            disconnectionResult := CmdRet(quotedAdb . " disconnect " . ip)
+            connectionResult := CmdRet(quotedAdb . " connect " . ip)
             LogWarn("[" . A_ScriptName . "] ADB connection failed in ConnectAdb. Bot is reconnecting to ADB.(" . RetryCount . "/" . MaxRetries . ") Connection result: " . connectionResult, "ADB.txt")
+            if (InStr(connectionResult, "connected to " . ip)) {
+                connected := true
+                CreateStatusMessage("ADB connected successfully.",,,, false)
+                ADB_LogTrace("ConnectAdb reconnected successfully")
+                return true
+            }
 
             if (RetryCount > MaxRetries) {
                 LogError("[" . A_ScriptName . "] ConnectAdb exceeded max retries", "ADB.txt")
@@ -353,10 +368,11 @@ ADB_NextDoneMarker() {
     return "__PTCGPB_DONE_" . seq . "__"
 }
 
-initializeAdbShell() {
+initializeAdbShell(maxTotalMs := 90000) {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session, Debug
 
+    startTick := A_TickCount
     RetryCount := 1
     MaxRetries := 5
     BackoffTime := 1000  ; Initial backoff time in milliseconds
@@ -374,8 +390,9 @@ initializeAdbShell() {
                 if (!FileExist(adbPath)) {
                     throw Exception("ADB path is invalid: " . adbPath)
                 }
-                if (session.get("adbPort") < 0 || session.get("adbPort") > 65535) {
-                    throw Exception("ADB port is invalid: " . session.get("adbPort"))
+                port := session.get("adbPort")
+                if (!RegExMatch(port, "^\d+$") || port < 1 || port > 65535) {
+                    throw Exception("ADB port is invalid: " . port)
                 }
 
                 ; Apply MuMu render/root config once per session (re-run on instance restart)
@@ -414,15 +431,13 @@ initializeAdbShell() {
                     if (RetryCount > MaxRetries) {
                         throw Exception("Failed to start ADB shell.")
                     }
-                    else
-                        continue
                 }
             }
 
-            ; If adbShell is running, break loop
+            ; If adbShell is running, return true
             if (IsObject(session.get("adbShell")) && session.get("adbShell").Status = 0) {
                 ADB_LogTrace("initializeAdbShell ready pid=" . session.get("adbShell").ProcessID)
-                break
+                return true
             }
         } catch e {
             errorMessage := IsObject(e) ? e.Message : e
@@ -445,6 +460,11 @@ initializeAdbShell() {
             }
         }
 
+        if (maxTotalMs > 0 && (A_TickCount - startTick) >= maxTotalMs) {
+            LogError("[" . A_ScriptName . "] initializeAdbShell timed out after " . maxTotalMs . "ms", "ADB.txt")
+            return false
+        }
+
         Sleep, BackoffTime
         BackoffTime := Min(BackoffTime + 1000, MaxBackoff)  ; Limit backoff time
         ADB_LogTrace("initializeAdbShell backing off nextDelay=" . BackoffTime)
@@ -456,7 +476,7 @@ waitUntilActivatePTCGPApp(){
     global session, Debug
 
     session.set("baseTime", A_TickCount)
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     ADB_LogTrace("waitUntilActivatePTCGPApp started")
     Loop, {
         result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
@@ -532,8 +552,17 @@ resolvePTCGPAppPid(currentPid := "") {
     if (IsObject(session))
         pid := session.get("ptcgpAppPid")
 
+    if (currentPid != "" && RegExMatch(currentPid, "^\d+$")) {
+        if (pid != currentPid) {
+            pid := currentPid
+            if (IsObject(session))
+                session.set("ptcgpAppPid", pid)
+        }
+        return pid
+    }
+
     if (!RegExMatch(pid, "^\d+$")) {
-        pid := (currentPid != "") ? currentPid : getPTCGPAppPid()
+        pid := getPTCGPAppPid()
         if (IsObject(session) && pid != "")
             session.set("ptcgpAppPid", pid)
     }
@@ -584,6 +613,7 @@ startPTCGPApp(isMain := false) {
     clearPTCGPAppLogcat()
     if (IsObject(session))
         session.set("ptcgpAppPid", "")
+    isTerminatePTCGPAppByADBShell("invalidate")
 
     retryCount := 0
     Loop {
@@ -611,6 +641,7 @@ startPTCGPApp(isMain := false) {
         session.set("currentGameSpeed", 0)
         session.set("speedMenuUsed", 0)
     }
+    isTerminatePTCGPAppByADBShell("invalidate")
     ADB_LogTrace("startPTCGPApp pid=" . appPid)
     ADB_LogTrace("startPTCGPApp finished retryCount=" . retryCount)
 }
@@ -647,6 +678,7 @@ startPTCGPApp_ApplyMetadataLanguage(loadFile) {
 
 closePTCGPApp(){
     prof := Prof_Scope(A_ThisFunc)
+    global session
     adbWriteRaw("am force-stop jp.pokemon.pokemontcgp")
     adbWriteRaw("rm -f /data/data/jp.pokemon.pokemontcgp/files/UserPreferences/v1/MissionUserPrefs")
     Loop, 6 {
@@ -654,6 +686,12 @@ closePTCGPApp(){
             break
         Sleep, 250
     }
+    if (IsObject(session)) {
+        session.set("ptcgpAppPid", "")
+        session.set("currentGameSpeed", 0)
+        session.set("speedMenuUsed", 0)
+    }
+    isTerminatePTCGPAppByADBShell("invalidate")
     DelayH(100)
 }
 
@@ -729,6 +767,7 @@ adbSetCameraFixedViaFile(package) {
         return false
 
     LogInfo("Restarting Android framework to apply the camera permission flags for " . package, "ADB.txt")
+    adbDrainPendingCommands()
     try {
         session.get("adbShell").StdIn.WriteLine("setprop ctl.restart zygote;echo done;")
     } catch {
@@ -760,7 +799,7 @@ isPTCGPAppInFocus() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     result := CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
     if (result = "")
         result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
@@ -834,14 +873,20 @@ handleAppHealthDuringSearch(imageName, bootPhase := false) {
     return false
 }
 
-isTerminatePTCGPAppByADBShell() {
+isTerminatePTCGPAppByADBShell(action := "") {
     prof := Prof_Scope(A_ThisFunc)
     static cachedResult := ""
     static cachedAt := 0
     static marker := "__PTCGPB_CRASHLOG__"
     cacheTtlMs := 5000
 
-    if (cachedResult != "" && (A_TickCount - cachedAt) < cacheTtlMs) {
+    if (action = "invalidate") {
+        cachedResult := ""
+        cachedAt := 0
+        return false
+    }
+
+    if (cachedResult != "" && (TickNow() - cachedAt) < cacheTtlMs) {
         ADB_LogTrace("isTerminatePTCGPAppByADBShell cachedResult=" . cachedResult)
         return cachedResult
     }
@@ -852,6 +897,11 @@ isTerminatePTCGPAppByADBShell() {
     pidPart := markerPos ? SubStr(result, 1, markerPos - 1) : result
     crashLog := markerPos ? SubStr(result, markerPos + StrLen(marker)) : ""
     ADB_LogTrace("isTerminatePTCGPAppByADBShell pidResult=" . Trim(pidPart, " `t`r`n"))
+
+    if (!markerPos && !RegExMatch(pidPart, "(\d+)")) {
+        LogWarn("[" . A_ScriptName . "] isTerminatePTCGPAppByADBShell did not receive marker; skipping cache update", "ADB.txt")
+        return false
+    }
 
     if (!RegExMatch(pidPart, "(\d+)", currentPid)) {
         cachedResult := true
@@ -866,7 +916,7 @@ isTerminatePTCGPAppByADBShell() {
         }
     }
 
-    cachedAt := A_TickCount
+    cachedAt := TickNow()
     return cachedResult
 }
 
@@ -874,7 +924,7 @@ isTerminatePTCGPHelperApp(){
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     result := CmdRet(adbCommand . " shell pidof ptcgpb")
     ADB_LogTrace("isTerminatePTCGPHelperApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
@@ -888,7 +938,7 @@ isTerminatePTCGPApp() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     result := CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
     ADB_LogTrace("isTerminatePTCGPApp pidResult=" . Trim(result))
     if (RegExMatch(result, "\d+")) {
@@ -1134,7 +1184,7 @@ adbClick(X, Y) {
         maxDelay := minDelay
 
     Random, clickDelay, %minDelay%, %maxDelay%
-    elapsed := A_TickCount - lastClickTime
+    elapsed := TickNow() - lastClickTime
     if (lastClickTime && elapsed < clickDelay) {
         remaining := clickDelay - elapsed
         Sleep, %remaining%
@@ -1150,7 +1200,7 @@ adbClick(X, Y) {
     ADB_LogTrace("adbClick logical=(" . X . "," . Y . ") command=" . clickCommands[key])
     adbWriteNoWait(clickCommands[key])
     ImageFrameCache_Invalidate()
-    lastClickTime := A_TickCount
+    lastClickTime := TickNow()
 }
 
 adbInput(name) {

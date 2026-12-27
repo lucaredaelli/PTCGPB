@@ -3,7 +3,7 @@
 ; Folder the game downloads its update data into (on the emulator).
 global DOWNLOAD_DATA_FOLDER := "/data/media/0/Android/data/jp.pokemon.pokemontcgp/"
 
-DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3, declineResumeBattle := true) {
+DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 15, declineResumeBattle := true) {
     progressSeen := false
     if (FindOrLoseImage("Create_DownloadAlertWindow", 0, 0, 20, notShowFinding)) {
         ; The interrupted-battle prompt (and the quit-app prompt) share this
@@ -64,10 +64,15 @@ DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3, declineResumeB
         }
 
         size := GetDownloadFolderSizeKB()
-        if (size > lastSize) {
-            lastSize := size
-            lastChange := A_TickCount
-            grew := true
+        if (size >= 0) {
+            if (lastSize < 0) {
+                lastSize := size
+                lastChange := A_TickCount
+            } else if (size > lastSize) {
+                lastSize := size
+                lastChange := A_TickCount
+                grew := true
+            }
         }
 
         stalledSeconds := (A_TickCount - lastChange) // 1000

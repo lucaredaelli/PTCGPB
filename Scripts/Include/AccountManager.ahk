@@ -71,6 +71,9 @@ loadAccount(favoritePackName := "") {
     session.set("currentLoadedAccountIndex", 0)
     session.set("language", "")
     session.set("accountFriendInfoChecked", "")
+    global shinedustValueGlobal, shinedustDeviceAccountGlobal
+    shinedustValueGlobal := 0
+    shinedustDeviceAccountGlobal := ""
 
     if FileExist(outputTxt) {
         cycle := 0
@@ -128,8 +131,10 @@ loadAccount(favoritePackName := "") {
                         if (!skippedIndexes.HasKey(A_Index) && StrLen(fileLines[A_Index]) >= 5)
                             newListContent .= fileLines[A_Index] "`r`n"
                     }
-                    FileDelete, %outputTxt%
-                    FileAppend, %newListContent%, %outputTxt%
+                    hSchLock := CreateAccountListSchedule_AcquireLock(10000, session.get("scriptName"))
+                    try AccountMetadata_WriteStoreFileAtomic(outputTxt, newListContent)
+                    if (hSchLock)
+                        CreateAccountListSchedule_ReleaseLock(hSchLock)
                 }
 
                 if (foundValidAccount)
@@ -169,11 +174,30 @@ loadAccount(favoritePackName := "") {
         session.set("packFavoriteSet", 1)
     }
 
-    RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " push " . loadFile . " /sdcard/deviceAccount.xml",, Hide
+    pushOk := false
+    cpOk := false
+    Loop, 3 {
+        RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " push """ . loadFile . """ /sdcard/deviceAccount.xml",, Hide UseErrorLevel
+        if (ErrorLevel = 0) {
+            pushOk := true
+            cpRes := adbWriteRaw("cp -f /sdcard/deviceAccount.xml /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml && echo __CP_OK__", true, 15000)
+            if (InStr(cpRes, "__CP_OK__")) {
+                cpOk := true
+                break
+            }
+        }
+        Sleep, 350
+    }
+    adbWriteRaw("rm -f /sdcard/deviceAccount.xml")
+    if (!pushOk || !cpOk) {
+        LogError("loadAccount failed to push/copy account XML | file=" . session.get("accountFileName") . " | pushOk=" . (pushOk ? 1 : 0) . " | cpOk=" . (cpOk ? 1 : 0))
+        CreateStatusMessage("Failed to inject account XML. Reloading...",,,, false)
+        if (fn := Func("CleanupBeforeExit"))
+            fn.Call()
+        SafeReload("loadAccount push failed")
+    }
     CreateStatusMessage("Injecting: " . session.get("accountFileName"),,,, false)
     DeviceAccountCache_Invalidate()
-    adbWriteRaw("cp /sdcard/deviceAccount.xml /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml")
-    adbWriteRaw("rm -f /sdcard/deviceAccount.xml")
     Sleep, 100
     ; Reliably restart the app: Wait for launch, and start in a clean, new task without animation.
     saveDir := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName")
@@ -242,25 +266,22 @@ MarkAccountAsUsed() {
         FileRead, fileContent, %outputTxt%
         fileLines := StrSplit(fileContent, "`n", "`r")
 
+        accTarget := Trim(session.get("accountFileName"))
         newListContent := ""
         Loop, % fileLines.MaxIndex() {
-            if (fileLines[A_Index] = session.get("accountFileName")) {
+            line := fileLines[A_Index]
+            if (Trim(line) = accTarget) {
                 foundByName := true
                 continue
             }
-            newListContent .= fileLines[A_Index] "`r`n"
+            if (Trim(line) != "")
+                newListContent .= line "`r`n"
         }
 
-        if (!foundByName) {
-            newListContent := ""
-            Loop, % fileLines.MaxIndex() {
-                if (A_Index != session.get("currentLoadedAccountIndex"))
-                    newListContent .= fileLines[A_Index] "`r`n"
-            }
-        }
-
-        FileDelete, %outputTxt%
-        FileAppend, %newListContent%, %outputTxt%
+        hSchLock := CreateAccountListSchedule_AcquireLock(10000, session.get("scriptName"))
+        try AccountMetadata_WriteStoreFileAtomic(outputTxt, newListContent)
+        if (hSchLock)
+            CreateAccountListSchedule_ReleaseLock(hSchLock)
     }
 
     ; Track as used with timestamp
@@ -303,8 +324,10 @@ MarkAccountAsClaimed() {
                 newListContent .= line "`r`n"
         }
 
-        FileDelete, %outputTxt%
-        FileAppend, %newListContent%, %outputTxt%
+        hSchLock := CreateAccountListSchedule_AcquireLock(10000, session.get("scriptName"))
+        try AccountMetadata_WriteStoreFileAtomic(outputTxt, newListContent)
+        if (hSchLock)
+            CreateAccountListSchedule_ReleaseLock(hSchLock)
     }
 
     ; Do NOT call TrackUsedAccount - account stays available for pack-opening immediately
@@ -435,7 +458,7 @@ saveAccount(file := "Valid", ByRef filePath := "", packDetails := "", addWFlag :
         waitadb()
         Sleep, 500
 
-        RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . filePath,, Hide
+        RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . filePath . """",, Hide UseErrorLevel
 
         Sleep, 500
 
@@ -443,11 +466,17 @@ saveAccount(file := "Valid", ByRef filePath := "", packDetails := "", addWFlag :
 
         Sleep, 500
 
-        FileGetSize, OutputVar, %filePath%
+        OutputVar := 0
+        if (FileExist(filePath))
+            FileGetSize, OutputVar, %filePath%
 
         if(OutputVar > 0)
             break
 
+        if(count > 10 && file = "All") {
+            LogError("saveAccount(All) failed after 10 attempts for " . filePath)
+            return ""
+        }
         if(count > 10 && file != "All") {
             CreateStatusMessage("Account not saved. Pausing...",,,, false)
             LogToDiscord("Attempted to save account in " . session.get("scriptName") . " but was unsuccessful. Pausing. You will need to manually extract.", Screenshot(), true)
@@ -490,6 +519,10 @@ saveAccount(file := "Valid", ByRef filePath := "", packDetails := "", addWFlag :
             } else if (!value) {
                 accountMeta["flags"][flag]["validUntil"] := ""
             }
+            if (value)
+                accountMeta["flags"][flag].Delete("cleared")
+            else if (oldValue)
+                accountMeta["flags"][flag]["cleared"] := 1
         }
 
         AccountMetadata_SaveAccount(session.get("scriptName"), xmlFile, accountMeta)
@@ -571,11 +604,11 @@ CleanupUsedAccounts() {
         }
     }
 
-    ; Always rewrite the file to update it
-    FileDelete, %usedAccountsLog%
-    if (cleanedContent) {
-        FileAppend, %cleanedContent%, %usedAccountsLog%
-    }
+    ; Always rewrite the file atomically under schedule lock
+    hSchLock := CreateAccountListSchedule_AcquireLock(10000, session.get("scriptName"))
+    try AccountMetadata_WriteStoreFileAtomic(usedAccountsLog, cleanedContent)
+    if (hSchLock)
+        CreateAccountListSchedule_ReleaseLock(hSchLock)
 
     if (removedCount > 0)
         LogDebug("Cleaned up used accounts: kept " . keptCount . ", removed " . removedCount)
@@ -857,18 +890,23 @@ AccountEligibility_NeedsSpecialMissionClaim(accountMeta) {
                 return true
             continue
         }
-        if (progress["nextCheckAt"] != "") {
-            if (utcNow < progress["nextCheckAt"])
-                continue
-            return true
-        }
         if (info["isModern"]) {
+            if (progress["nextCheckAt"] != "") {
+                if (utcNow < progress["nextCheckAt"])
+                    continue
+                return true
+            }
             if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
                 continue
             return true
         }
         if (progress["claimCount"] >= info["claimSteps"])
             continue
+        if (progress["nextCheckAt"] != "") {
+            if (utcNow < progress["nextCheckAt"])
+                continue
+            return true
+        }
         if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
             continue
         return true
@@ -999,30 +1037,43 @@ ClearDeviceAccountXmlMap() {
 UpdateSavedXml(xmlPath) {
     global session
 
+    tmpXml := xmlPath . ".tmp." . DllCall("GetCurrentProcessId", "UInt")
     count := 0
     Loop {
         CreateStatusMessage("Updating saved XML...",,,, false)
 
+        FileDelete, %tmpXml%
         adbWriteRaw("cp -f /data/data/jp.pokemon.pokemontcgp/shared_prefs/deviceAccount:.xml /sdcard/deviceAccount.xml")
         waitadb()
         Sleep, 500
 
-        RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . xmlPath,, Hide
+        RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull /sdcard/deviceAccount.xml """ . tmpXml . """",, Hide UseErrorLevel
+        pullErr := ErrorLevel
 
         Sleep, 500
 
         adbWriteRaw("rm -f /sdcard/deviceAccount.xml")
         Sleep, 500
 
-        FileGetSize, OutputVar, %xmlPath%
-        if(OutputVar > 0)
-            break
+        FileGetSize, OutputVar, %tmpXml%
+        if (pullErr = 0 && OutputVar > 0) {
+            FileRead, xmlCheck, *P65001 %tmpXml%
+            if (InStr(xmlCheck, "<string name=""deviceAccount"">")) {
+                FileMove, %tmpXml%, %xmlPath%, 1
+                if (!ErrorLevel)
+                    break
+            }
+        }
 
-        if(count > 5)
+        FileDelete, %tmpXml%
+        if (count > 5) {
+            LogWarn("UpdateSavedXml failed to pull valid XML for " . xmlPath)
             break
+        }
         count++
     }
-
+    if (FileExist(tmpXml))
+        FileDelete, %tmpXml%
 }
 
 AccountManager_CarddbSupportsClaimSpecialPack(helperPath) {
@@ -1084,8 +1135,8 @@ CreateAccountList(instance) {
             }
         }
 
-        ; If list is empty or has very few accounts, force regeneration
-        if (eligibleAccountsInList <= 1) {
+        ; If list is empty, force regeneration
+        if (eligibleAccountsInList = 0) {
             LogInfo("Current list is empty or nearly empty, forcing regeneration...")
             forceRegeneration := true
             needRegeneration := true
