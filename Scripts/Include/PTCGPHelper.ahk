@@ -174,6 +174,33 @@ EnsurePTCGPBHelperInstalled() {
     remoteSize := Trim(StrReplace(adbWriteRaw("if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi", true), "`r"), "`n`t ")
     remoteSize := RegExReplace(remoteSize, "[^\d]")
     if (remoteSize >= minHelperSize) {
+        versionOut := adbWriteRaw(remotePath . " --version 2>/dev/null", true, 5000)
+        if (RegExMatch(versionOut, "(\d+)\.(\d+)\.(\d+)", ver) && IsFunc("IsPtcgpbVersionOutdated") && IsPtcgpbVersionOutdated(ver1, ver2, ver3)) {
+            LogWarn("ptcgpb helper on device is outdated (" . ver1 . "." . ver2 . "." . ver3 . "); upgrading", "ADB.txt")
+            cachedPath := IsFunc("MuMu_EnsureLocalPtcgpbHelperCache") ? MuMu_EnsureLocalPtcgpbHelperCache(helperUrl, minHelperSize, true) : ""
+            if (cachedPath != "" && FileExist(cachedPath)) {
+                FileGetSize, helperSize, %cachedPath%
+                pushed := (helperSize >= minHelperSize && PtcgpbHelper_PushAndVerify(cachedPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize))
+                if (SubStr(cachedPath, -3) = ".tmp" && FileExist(cachedPath))
+                    FileDelete, %cachedPath%
+                if (pushed) {
+                    LogInfo("ptcgpb helper upgraded on device from shared cache (old " . ver1 . "." . ver2 . "." . ver3 . ")")
+                    session.set("ptcgpbHelperVerified", true)
+                    return true
+                }
+            } else if (DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
+                FileGetSize, helperSize, %localPath%
+                pushed := false
+                if (helperSize >= minHelperSize)
+                    pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
+                FileDelete, %localPath%
+                if (pushed) {
+                    session.set("ptcgpbHelperVerified", true)
+                    return true
+                }
+            }
+            return true
+        }
         LogTrace("ptcgpb helper already exists on device size=" . remoteSize, "ADB.txt")
         session.set("ptcgpbHelperVerified", true)
         return true
@@ -183,20 +210,38 @@ EnsurePTCGPBHelperInstalled() {
         adbWriteRaw("rm -f " . remotePath)
     }
 
-    LogInfo("ptcgpb helper missing on device; downloading on Windows host")
-    if (!DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
-        LogWarn("Failed to download ptcgpb helper on Windows host")
-        return false
+    cachedPath := IsFunc("MuMu_EnsureLocalPtcgpbHelperCache") ? MuMu_EnsureLocalPtcgpbHelperCache(helperUrl, minHelperSize, false) : ""
+    usingSharedCache := (cachedPath != "" && FileExist(cachedPath))
+    installPath := usingSharedCache ? cachedPath : localPath
+    if (!usingSharedCache) {
+        LogInfo("ptcgpb helper missing on device; downloading on Windows host")
+        if (!DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
+            LogWarn("Failed to download ptcgpb helper on Windows host")
+            return false
+        }
+    } else {
+        LogInfo("ptcgpb helper missing on device; installing from shared cache")
     }
 
-    FileGetSize, helperSize, %localPath%
+    FileGetSize, helperSize, %installPath%
     if (helperSize < minHelperSize) {
-        FileDelete, %localPath%
+        if (!usingSharedCache || SubStr(cachedPath, -3) = ".tmp")
+            FileDelete, %installPath%
         LogWarn("Downloaded ptcgpb helper is unexpectedly small: " . helperSize . " bytes")
         return false
     }
-    pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
-    FileDelete, %localPath%
+    pushed := PtcgpbHelper_PushAndVerify(installPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
+    if (!usingSharedCache || SubStr(cachedPath, -3) = ".tmp")
+        FileDelete, %installPath%
+    if (!pushed && usingSharedCache) {
+        LogWarn("Shared cache push failed; downloading ptcgpb helper directly")
+        if (DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
+            FileGetSize, helperSize, %localPath%
+            if (helperSize >= minHelperSize)
+                pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
+            FileDelete, %localPath%
+        }
+    }
     if (!pushed)
         return false
 

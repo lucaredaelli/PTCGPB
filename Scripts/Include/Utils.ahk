@@ -21,6 +21,13 @@
 #Include *i %A_ScriptDir%\..\Scripts\Include\MumuHelper.ahk
 
 ;-------------------------------------------------------------------------------
+; TickNow - Monotonic 64-bit tick count (immune to 49.7-day A_TickCount wrap)
+;-------------------------------------------------------------------------------
+TickNow() {
+    return DllCall("GetTickCount64", "Int64")
+}
+
+;-------------------------------------------------------------------------------
 ; Delay - Configurable delay based on global Delay setting
 ;-------------------------------------------------------------------------------
 Delay(n) {
@@ -61,28 +68,56 @@ IsLeapYear(year) {
 ;-------------------------------------------------------------------------------
 DownloadFile(url, filename) {
     prof := Prof_Scope(A_ThisFunc)
-    url := url  ; Change to your hosted .txt URL "https://pastebin.com/raw/vYxsiqSs"
     RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
     RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-    localPath = %A_ScriptDir%\..\%filename% ; Change to the folder you want to save the file
+    localPath = %A_ScriptDir%\..\%filename%
+    SplitPath, localPath, , localDir
+    if (localDir != "" && !FileExist(localDir))
+        FileCreateDir, %localDir%
     errored := false
+    status := 0
+    ids := ""
     try {
         whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        whr.SetTimeouts(10000, 10000, 15000, 30000)
         if (proxyEnabled)
             whr.SetProxy(2, proxyServer)
         whr.Open("GET", url, true)
         whr.Send()
-        whr.WaitForResponse()
-        ids := whr.ResponseText
+        if (!whr.WaitForResponse(30)) {
+            errored := true
+        } else {
+            status := whr.Status + 0
+            if (status != 200) {
+                errored := true
+                if (IsFunc("LogWarn"))
+                    Func("LogWarn").Call("DownloadFile HTTP " . status . " for " . url)
+            } else {
+                ids := whr.ResponseText
+            }
+        }
     } catch {
         errored := true
     }
-    if(!errored) {
-        FileDelete, %localPath%
-        FileAppend, %ids%, %localPath%
-        return true
+    if (errored)
+        return false
+
+    tmpPath := localPath . "." . DllCall("GetCurrentProcessId", "UInt") . "." . TickNow() . ".tmp"
+    f := FileOpen(tmpPath, "w", "UTF-8-RAW")
+    if (!IsObject(f))
+        return false
+    f.Write(ids)
+    DllCall("FlushFileBuffers", "Ptr", f.__Handle)
+    f.Close()
+
+    Loop, 10 {
+        FileMove, %tmpPath%, %localPath%, 1
+        if (!ErrorLevel)
+            return true
+        Sleep, % (20 * A_Index)
     }
-    return !errored
+    FileDelete, %tmpPath%
+    return false
 }
 
 ;-------------------------------------------------------------------------------
@@ -754,10 +789,11 @@ writeLastActivityEpoch(scriptName, minIntervalMs := 0) {
     static lastWriteTick := Object()
 
     scriptName := StrReplace(scriptName, ".ahk")
-    if (minIntervalMs > 0 && lastWriteTick.HasKey(scriptName) && (A_TickCount - lastWriteTick[scriptName]) < minIntervalMs)
+    nowTick := TickNow()
+    if (minIntervalMs > 0 && lastWriteTick.HasKey(scriptName) && (nowTick - lastWriteTick[scriptName]) < minIntervalMs)
         return 0
 
-    lastWriteTick[scriptName] := A_TickCount
+    lastWriteTick[scriptName] := nowTick
     return writeMetricEpoch(scriptName, "LastActivityEpoch")
 }
 
@@ -1464,14 +1500,15 @@ ImageFrameCache_Op(op, hwnd := 0) {
         return 0
     }
 
-    if (frame && frameHwnd = hwnd && (A_TickCount - frameTick) < maxAgeMs)
+    nowTick := TickNow()
+    if (frame && frameHwnd = hwnd && (nowTick - frameTick) < maxAgeMs)
         return frame
 
     if (frame)
         %disposeFn%(frame)
     frame := from_window(hwnd)
     frameHwnd := hwnd
-    frameTick := A_TickCount
+    frameTick := nowTick
     return frame
 }
 
@@ -1600,27 +1637,19 @@ ExtractJSONValue(json, key1, key2:="", ext:="") {
 }
 
 KillAllScripts() {
-    Process, Exist, Monitor.ahk
-    if (ErrorLevel)
-        Process, Close, %ErrorLevel%
-
-    Loop, 50 {
-        scriptName := A_Index . ".ahk"
-        Process, Exist, %scriptName%
-        if (ErrorLevel)
-            Process, Close, %ErrorLevel%
-
-        if (A_Index = 1) {
-            Process, Exist, Main.ahk
-            if (ErrorLevel)
-                Process, Close, %ErrorLevel%
-
-        } else {
-            mainScript := "Main" . A_Index . ".ahk"
-            Process, Exist, %mainScript%
-            if (ErrorLevel)
-                Process, Close, %ErrorLevel%
+    myPid := DllCall("GetCurrentProcessId", "UInt")
+    try {
+        wmi := ComObjGet("winmgmts:")
+        for proc in wmi.ExecQuery("Select ProcessId, CommandLine from Win32_Process Where Name Like 'AutoHotkey%'") {
+            pid := proc.ProcessId + 0
+            if (!pid || pid = myPid)
+                continue
+            cmd := proc.CommandLine
+            if (RegExMatch(cmd, "i)\\(?:Monitor|Main\d*|Cockpit|\d+)\.ahk(?:\s|""|$)")) {
+                Process, Close, %pid%
+            }
         }
+    } catch {
     }
 
     Gui, PackStatusGUI:Destroy
@@ -1709,4 +1738,91 @@ generateStatusText(){
 
 findAdbPath(targetDir, preferAndroid15 := false) {
     return MuMuFindAdbPath(targetDir, preferAndroid15)
+}
+
+PruneDirectoryByAgeAndCount(dirPath, filePattern := "*", maxAgeHours := 168, maxFiles := 0) {
+    if (dirPath = "" || !FileExist(dirPath))
+        return 0
+
+    deletedCount := 0
+    maxAgeSec := maxAgeHours * 3600
+    nowLocal := A_Now
+    remaining := []
+
+    Loop, Files, % dirPath . "\" . filePattern, F
+    {
+        filePath := A_LoopFileFullPath
+        fileMtime := A_LoopFileTimeModified
+        ageSec := nowLocal
+        EnvSub, ageSec, %fileMtime%, Seconds
+        if (maxAgeSec > 0 && ageSec > maxAgeSec) {
+            try {
+                FileDelete, %filePath%
+                deletedCount++
+                continue
+            } catch {
+                ; keep in remaining list if delete failed
+            }
+        }
+        remaining.Push({ mtime: fileMtime, path: filePath })
+    }
+
+    if (maxFiles > 0 && remaining.Length() > maxFiles) {
+        sortBuf := ""
+        for _, item in remaining
+            sortBuf .= item.mtime . "|" . item.path . "`n"
+        Sort, sortBuf
+        toDelete := remaining.Length() - maxFiles
+        Loop, Parse, sortBuf, `n, `r
+        {
+            if (deletedCount >= 0 && toDelete <= 0)
+                break
+            line := A_LoopField
+            if (line = "")
+                continue
+            sepPos := InStr(line, "|")
+            if (!sepPos)
+                continue
+            delPath := SubStr(line, sepPos + 1)
+            try {
+                FileDelete, %delPath%
+                deletedCount++
+                toDelete--
+            } catch {
+                toDelete--
+            }
+        }
+    }
+
+    return deletedCount
+}
+
+CleanupOldScreenshotsAndTemp(baseFolder := "") {
+    if (baseFolder = "")
+        baseFolder := RegExReplace(A_LineFile, "\\[^\\]+$") . "\..\.."
+
+    d1 := PruneDirectoryByAgeAndCount(baseFolder . "\Screenshots\Stuck", "*.png", 168, 200)
+    d2 := PruneDirectoryByAgeAndCount(baseFolder . "\Screenshots\temp", "*", 24, 0)
+    d3 := PruneDirectoryByAgeAndCount(baseFolder . "\Scripts\temp", "*", 24, 0)
+    return { deletedStuck: d1, deletedScreenshotsTemp: d2, deletedScriptsTemp: d3, total: d1 + d2 + d3 }
+}
+
+ShouldSkipDuplicateStuckScreenshot(iniPath, safeReason, cooldownSec := 300) {
+    if (iniPath = "" || safeReason = "" || cooldownSec <= 0)
+        return false
+
+    nowEpoch := A_NowUTC
+    EnvSub, nowEpoch, 1970, Seconds
+
+    IniRead, lastEpoch, %iniPath%, Metrics, LastStuckScreenshotEpoch, 0
+    IniRead, lastReason, %iniPath%, Metrics, LastStuckScreenshotReason,
+    lastEpoch := lastEpoch + 0
+    lastReason := Trim(lastReason)
+
+    if (lastReason = safeReason && lastEpoch > 0 && (nowEpoch - lastEpoch) >= 0 && (nowEpoch - lastEpoch) < cooldownSec)
+        return true
+
+    IniWrite, %nowEpoch%, %iniPath%, Metrics, LastStuckScreenshotEpoch
+    IniWrite, %safeReason%, %iniPath%, Metrics, LastStuckScreenshotReason
+    return false
 }

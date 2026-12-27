@@ -135,6 +135,8 @@ MuMuGetInstanceIndex(name) {
 
 MuMuSetSetting(instance, key, value) {
     name := getMuMuInstanceIndex(instance)
+    if (name = "")
+        return false
     return MuMuManagerCommand("setting -v " . MuMuQuoteArg(name) . " -k " . MuMuQuoteArg(key) . " -val " . MuMuQuoteArg(value))
 }
 
@@ -189,8 +191,8 @@ MuMuManagerCommand(args, captureOutput := false) {
     if (captureOutput && IsFunc("CmdRet"))
         return Func("CmdRet").Call(command)
 
-    RunWait, %command%,, Hide
-    return !ErrorLevel
+    RunWait, %command%,, Hide UseErrorLevel
+    return (ErrorLevel != "ERROR" && ErrorLevel = 0)
 }
 
 MuMuCliCommand(args, captureOutput := false) {
@@ -209,8 +211,8 @@ MuMuCliCommand(args, captureOutput := false) {
     if (captureOutput && IsFunc("CmdRet"))
         return Func("CmdRet").Call(command)
 
-    RunWait, %command%,, Hide
-    return !ErrorLevel
+    RunWait, %command%,, Hide UseErrorLevel
+    return (ErrorLevel != "ERROR" && ErrorLevel = 0)
 }
 
 MuMuJsonStringValue(json, key) {
@@ -239,7 +241,7 @@ MuMu_ExecCapture(cmd) {
     if (FileExist(outTmp))
         FileDelete, %outTmp%
     fullCmd := cmd . " > """ . outTmp . """ 2>&1"
-    RunWait, %A_ComSpec% /c "%fullCmd%", , Hide UseErrorLevel
+    RunWait, %A_ComSpec% /d /s /c "%fullCmd%", , Hide UseErrorLevel
     outText := ""
     if (FileExist(outTmp)) {
         FileRead, outText, *P65001 %outTmp%
@@ -432,6 +434,109 @@ IsPtcgpbVersionOutdated(major, minor, patch) {
     return patch < minPatch
 }
 
+MuMu_PtcgpbHelperCachePath() {
+    return RegExReplace(A_LineFile, "\\[^\\]+$") . "\..\..\Helper\ptcgpb-helper-android"
+}
+
+MuMu_EnsureLocalPtcgpbHelperCache(helperUrl, minHelperSize := 2500000, forceRefresh := false, maxAgeHours := 24) {
+    cachePath := MuMu_PtcgpbHelperCachePath()
+    SplitPath, cachePath,, cacheDir
+    if (cacheDir != "" && !FileExist(cacheDir))
+        FileCreateDir, %cacheDir%
+
+    hMutex := DllCall("CreateMutexW", "Ptr", 0, "Int", 0, "Str", "Local\PTCGPB_HelperDownloadCache", "Ptr")
+    acquired := false
+    if (hMutex) {
+        waitRes := DllCall("WaitForSingleObject", "Ptr", hMutex, "UInt", 60000, "UInt")
+        acquired := (waitRes = 0 || waitRes = 0x80)
+        if (!acquired) {
+            DllCall("CloseHandle", "Ptr", hMutex)
+            if (FileExist(cachePath)) {
+                FileGetSize, fbSize, %cachePath%
+                if (fbSize >= minHelperSize)
+                    return cachePath
+            }
+            return ""
+        }
+    }
+
+    resultPath := ""
+    try {
+        cacheSize := 0
+        hasValidCache := false
+        cacheAgeSec := -1
+        if (FileExist(cachePath)) {
+            FileGetSize, cacheSize, %cachePath%
+            if (cacheSize >= minHelperSize) {
+                hasValidCache := true
+                FileGetTime, cacheMtime, %cachePath%, M
+                if (cacheMtime != "") {
+                    cacheAgeSec := A_Now
+                    EnvSub, cacheAgeSec, %cacheMtime%, Seconds
+                }
+            }
+        }
+
+        if (!forceRefresh && hasValidCache && cacheAgeSec >= 0 && cacheAgeSec < (maxAgeHours * 3600)) {
+            resultPath := cachePath
+            return resultPath
+        }
+        if (forceRefresh && hasValidCache && cacheAgeSec >= 0 && cacheAgeSec < 60) {
+            resultPath := cachePath
+            return resultPath
+        }
+
+        tmpPath := cachePath . "." . DllCall("GetCurrentProcessId") . ".tmp"
+        if (FileExist(tmpPath))
+            FileDelete, %tmpPath%
+
+        downloadOk := MuMu_DownloadFileToPath(helperUrl, tmpPath)
+        tmpSize := 0
+        if (downloadOk && FileExist(tmpPath))
+            FileGetSize, tmpSize, %tmpPath%
+
+        if (downloadOk && tmpSize >= minHelperSize) {
+            moved := false
+            Loop, 5 {
+                try {
+                    FileMove, %tmpPath%, %cachePath%, 1
+                    if (!ErrorLevel && FileExist(cachePath)) {
+                        moved := true
+                        break
+                    }
+                } catch {
+                }
+                if (A_Index < 5)
+                    Sleep, 150
+            }
+            if (moved) {
+                resultPath := cachePath
+                return resultPath
+            }
+            if (forceRefresh && FileExist(tmpPath)) {
+                resultPath := tmpPath
+                return resultPath
+            }
+        }
+
+        if (FileExist(tmpPath))
+            FileDelete, %tmpPath%
+        if (hasValidCache)
+            resultPath := cachePath
+    } catch {
+        if (tmpPath != "" && FileExist(tmpPath))
+            FileDelete, %tmpPath%
+        if (hasValidCache)
+            resultPath := cachePath
+    } finally {
+        if (acquired)
+            DllCall("ReleaseMutex", "Ptr", hMutex)
+        if (hMutex)
+            DllCall("CloseHandle", "Ptr", hMutex)
+    }
+    return resultPath
+}
+
 ; Ensures a current /data/ptcgp/ptcgpb exists on the target device, replacing
 ; outdated versions (used by manager GUIs before any bot worker has run).
 MuMu_EnsurePtcgpbHelper(adbPath, serial) {
@@ -446,33 +551,32 @@ MuMu_EnsurePtcgpbHelper(adbPath, serial) {
     MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell mkdir -p /data/ptcgp")
     sizeOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
     remoteSize := MuMu_ParseStandaloneInt(sizeOut)
+    needRefresh := false
     if (remoteSize >= minHelperSize) {
         versionOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell " . remotePath . " --version")
         if (!RegExMatch(versionOut, "(\d+)\.(\d+)\.(\d+)", ver) || !IsPtcgpbVersionOutdated(ver1, ver2, ver3))
             return true
+        needRefresh := true
     }
 
-    localTmp := A_Temp . "\ptcgpb-helper-android.mgr." . DllCall("GetCurrentProcessId") . "." . A_TickCount
-    if (!MuMu_DownloadFileToPath(helperUrl, localTmp)) {
-        if (FileExist(localTmp))
-            FileDelete, %localTmp%
+    localCache := MuMu_EnsureLocalPtcgpbHelperCache(helperUrl, minHelperSize, needRefresh)
+    if (localCache = "" || !FileExist(localCache))
         return false
-    }
 
     helperSize := 0
-    if (FileExist(localTmp))
-        FileGetSize, helperSize, %localTmp%
+    FileGetSize, helperSize, %localCache%
+    isTmpCache := (SubStr(localCache, -3) = ".tmp")
     if (helperSize < minHelperSize) {
-        if (FileExist(localTmp))
-            FileDelete, %localTmp%
+        if (isTmpCache && FileExist(localCache))
+            FileDelete, %localCache%
         return false
     }
 
-    pushCmd := """" . adbPath . """ -s " . serial . " push """ . localTmp . """ " . sdcardTmp
+    pushCmd := """" . adbPath . """ -s " . serial . " push """ . localCache . """ " . sdcardTmp
     RunWait, %pushCmd%, , Hide UseErrorLevel
     pushExit := ErrorLevel
-    if (FileExist(localTmp))
-        FileDelete, %localTmp%
+    if (isTmpCache && FileExist(localCache))
+        FileDelete, %localCache%
     if (pushExit != 0)
         return false
 

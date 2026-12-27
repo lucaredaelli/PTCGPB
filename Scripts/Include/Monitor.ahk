@@ -16,7 +16,11 @@ botConfig.loadSettingsToConfig("ALL")
 
 lastReduceMemory := 0
 lastGitBackup := 0
+warnedNotGitRepo := false
 lastDiskBackup := 0
+lastScreenshotCleanup := 0
+wasPausedOrIdle := {}
+resumeGraceEpoch := {}
 
 waitAfterBulkLaunch := botConfig.get("waitAfterBulkLaunch")
 instanceLaunchDelay := botConfig.get("instanceLaunchDelay")
@@ -43,8 +47,10 @@ EnvSub, nowEpoch, 1970, seconds
 Loop %Instances% {
     instanceNum := Format("{:u}", A_Index)
     iniPath := GetScriptIniPathByName(instanceNum)
+    emptyVal := ""
     IniWrite, %nowEpoch%, %iniPath%, Metrics, LastEndEpoch
     IniWrite, 0, %iniPath%, Metrics, LastActivityEpoch
+    IniWrite, %emptyVal%, %iniPath%, Metrics, uiState
 }
 
 Loop {
@@ -69,28 +75,57 @@ Loop {
         IniRead, LastEndEpoch, %iniPath%, Metrics, LastEndEpoch, 0
         IniRead, LastStartEpoch, %iniPath%, Metrics, LastStartEpoch, 0
         IniRead, LastActivityEpoch, %iniPath%, Metrics, LastActivityEpoch, 0
+        IniRead, uiState, %iniPath%, Metrics, uiState,
+        uiState := Trim(uiState)
+        if (uiState = "pausing" || uiState = "idle" || uiState = "stopped") {
+            if (!wasPausedOrIdle.HasKey(instanceNum)) {
+                wasPausedOrIdle[instanceNum] := true
+                LogInfo("Monitor: instance " . instanceNum . " is " . uiState . "; skipping stuck watchdog", "Monitor.txt")
+            }
+            continue
+        }
+        if (wasPausedOrIdle.HasKey(instanceNum)) {
+            wasPausedOrIdle.Delete(instanceNum)
+            resumeGraceEpoch[instanceNum] := nowEpoch
+            LogInfo("Monitor: instance " . instanceNum . " resumed from pause/idle; resetting watchdog grace", "Monitor.txt")
+        }
         ; Set threshold: 30 minutes for Create Bots, 11 minutes for others
         threshold := (deleteMethod == "Create Bots (13P)") ? (30 * 60) : (11 * 60)
-        ; Use LastEndEpoch if available, otherwise fall back to LastStartEpoch for first-run detection
-        if (LastEndEpoch > 0) {
-            secondsSinceLastProgress := nowEpoch - LastEndEpoch
+        ; Use the newest timestamp across LastEndEpoch, LastStartEpoch, and LastActivityEpoch
+        ; so an older LastEndEpoch never overrides a fresh run start or active heartbeat.
+        lastProgressEpoch := 0
+        progressSource := ""
+        endEp := LastEndEpoch + 0
+        startEp := LastStartEpoch + 0
+        actEp := LastActivityEpoch + 0
+        if (endEp > lastProgressEpoch) {
+            lastProgressEpoch := endEp
             progressSource := "LastEndEpoch"
-            isStuck := (secondsSinceLastProgress > threshold)
-        } else if (LastStartEpoch > 0) {
-            secondsSinceLastProgress := nowEpoch - LastStartEpoch
+        }
+        if (startEp > lastProgressEpoch) {
+            lastProgressEpoch := startEp
             progressSource := "LastStartEpoch"
+        }
+        if (actEp > lastProgressEpoch) {
+            lastProgressEpoch := actEp
+            progressSource := "LastActivityEpoch"
+        }
+        if (lastProgressEpoch > 0) {
+            secondsSinceLastProgress := nowEpoch - lastProgressEpoch
             isStuck := (secondsSinceLastProgress > threshold)
         } else {
             secondsSinceLastProgress := 0
-            progressSource := ""
             isStuck := false
         }
-        ; Long-running work (for example pack opening, reset waits, and friend
-        ; add/remove flows) can outlive LastEndEpoch.
-        if (LastActivityEpoch > 0 && LastActivityEpoch > LastEndEpoch) {
-            secondsSinceLastProgress := nowEpoch - LastActivityEpoch
-            progressSource := "LastActivityEpoch"
-            isStuck := (secondsSinceLastProgress > threshold)
+        if (resumeGraceEpoch.HasKey(instanceNum)) {
+            graceEpoch := resumeGraceEpoch[instanceNum] + 0
+            if ((LastEndEpoch >= graceEpoch) || (LastActivityEpoch >= graceEpoch)) {
+                resumeGraceEpoch.Delete(instanceNum)
+            } else {
+                secondsSinceLastProgress := nowEpoch - graceEpoch
+                progressSource := "ResumeGrace"
+                isStuck := (secondsSinceLastProgress > threshold)
+            }
         }
         if(isStuck)
         {
@@ -113,6 +148,8 @@ Loop {
                 EnvSub, recoveryEpoch, 1970, seconds
                 IniWrite, %recoveryEpoch%, %iniPath%, Metrics, LastEndEpoch
                 IniWrite, 0, %iniPath%, Metrics, LastActivityEpoch
+                wasPausedOrIdle.Delete(instanceNum)
+                resumeGraceEpoch.Delete(instanceNum)
                 launched := launched + 1
                 LogInfo("Monitor restarted instance " . instanceNum . ". Reason: " . progressSource . " recorded "
                     . secondsSinceLastProgress . " seconds ago", "Log_" . instanceNum . ".txt")
@@ -136,8 +173,15 @@ Loop {
                 lastDiskBackup := A_TickCount
         } else {
             if (gitDue) {
-                LogInfo("Git auto-commit start.", "Monitor.txt")
-                CommitAndPushGit(gitRoot, "Monitor.txt", paths)
+                if (!IsGitRepo(gitRoot)) {
+                    if (!warnedNotGitRepo) {
+                        LogWarn("Git auto-commit skipped: " . gitRoot . " is not a git repository.", "Monitor.txt")
+                        warnedNotGitRepo := true
+                    }
+                } else {
+                    LogInfo("Git auto-commit start.", "Monitor.txt")
+                    CommitAndPushGit(gitRoot, "Monitor.txt", paths)
+                }
                 lastGitBackup := A_TickCount
             }
             if (diskDue) {
@@ -145,6 +189,16 @@ Loop {
                 BackupToDisk(gitRoot, diskBackupFolder, paths, "Monitor.txt")
                 lastDiskBackup := A_TickCount
             }
+        }
+    }
+
+    if (!lastScreenshotCleanup || (A_TickCount - lastScreenshotCleanup) > (6 * 3600000)) {
+        cleanupRes := CleanupOldScreenshotsAndTemp(A_ScriptDir . "\..\..")
+        lastScreenshotCleanup := A_TickCount
+        if (cleanupRes.total > 0) {
+            LogInfo("Cleanup pruned " . cleanupRes.deletedStuck . " stuck screenshot(s), "
+                . cleanupRes.deletedScreenshotsTemp . " Screenshots\temp file(s), "
+                . cleanupRes.deletedScriptsTemp . " Scripts\temp file(s)", "Monitor.txt")
         }
     }
 
