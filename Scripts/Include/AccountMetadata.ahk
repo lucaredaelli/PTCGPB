@@ -1089,6 +1089,11 @@ AccountMetadata_LooksCompleteJson(ByRef jsonText) {
     return (SubStr(trimmed, 1, 1) = "{" && SubStr(trimmed, 0) = "}")
 }
 
+AccountMetadata_LogWarn(msg) {
+    if (fn := Func("LogWarn"))
+        fn.Call(msg)
+}
+
 AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "") {
     if (deviceAccount = "")
         return AccountMetadata_NewAccount(instance, fileName)
@@ -1099,7 +1104,7 @@ AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "
 
     jsonText := AccountMetadata_ReadUtf8(path)
     if (!AccountMetadata_LooksCompleteJson(jsonText)) {
-        LogWarn("AccountMetadata: failed to read/parse existing account JSON (refusing blank overwrite): " . path)
+        AccountMetadata_LogWarn("AccountMetadata: failed to read/parse existing account JSON (refusing blank overwrite): " . path)
         account := AccountMetadata_NewAccount(instance, fileName)
         account["deviceAccount"] := deviceAccount
         account["_readFailed"] := true
@@ -1121,7 +1126,7 @@ AccountMetadata_ReadAccountUnlocked(deviceAccount, instance := "", fileName := "
 
 AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride := "") {
     if (IsObject(account) && account.HasKey("_readFailed") && account["_readFailed"]) {
-        LogWarn("AccountMetadata: refused write for account marked _readFailed: " . deviceAccount)
+        AccountMetadata_LogWarn("AccountMetadata: refused write for account marked _readFailed: " . deviceAccount)
         return false
     }
     if (deviceAccount = "")
@@ -1141,7 +1146,7 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
     if (FileExist(path)) {
         oldJson := AccountMetadata_ReadUtf8(path)
         if (!AccountMetadata_LooksCompleteJson(oldJson)) {
-            LogWarn("AccountMetadata: refused overwrite because existing JSON could not be read: " . path)
+            AccountMetadata_LogWarn("AccountMetadata: refused overwrite because existing JSON could not be read: " . path)
             return false
         }
         if (pullsJsonOverride = "") {
@@ -1162,7 +1167,7 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
             }
             pullsJson := AccountMetadata_ExtractArrayValue(oldJson, "pulls")
             if (pullsJson = "") {
-                LogWarn("AccountMetadata: refused overwrite because existing pulls array is truncated: " . path)
+                AccountMetadata_LogWarn("AccountMetadata: refused overwrite because existing pulls array is truncated: " . path)
                 return false
             }
         }

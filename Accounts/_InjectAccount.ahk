@@ -15,7 +15,9 @@ global adbShell, adbPath, adbPorts, adbHost, winTitle, folderPath, selectedFileP
 
 IniRead, winTitle, InjectAccount.ini, UserSettings, winTitle, 1
 IniRead, fileName, InjectAccount.ini, UserSettings, fileName, name
-IniRead, selectedFilePath, InjectAccount.ini, UserSettings, selectedFilePath, ""
+IniRead, selectedFilePath, InjectAccount.ini, UserSettings, selectedFilePath
+if (selectedFilePath = "ERROR" || selectedFilePath = """""")
+    selectedFilePath := ""
 IniRead, sendFriendRequestAfterInject, InjectAccount.ini, UserSettings, sendFriendRequestAfterInject, 0
 IniRead, favoriteFriendIDsIni, InjectAccount.ini, UserSettings, favoriteFriendIDs,
 if (favoriteFriendIDsIni = "ERROR")
@@ -84,8 +86,9 @@ Loop, %0%
 
 if (headless)
 {
+    injectFailed := false
     Gosub, RunInjectFlow
-    ExitApp
+    ExitApp, % (injectFailed ? 1 : 0)
 }
 ; -------------------------------------------------------------------------
 
@@ -283,8 +286,7 @@ RunInjectFlow:
     findAdbPorts(mumuFolder)
 
     if(!WinExist(winTitle)) {
-        Msgbox, 16, , Can't find instance: %winTitle%. Make sure that instance is running.'
-        UpdateInjectUi("Selected instance is not running.", 0)
+        InjectReportError("Can't find instance: " . winTitle . ". Make sure that instance is running.", "Selected instance is not running.")
         SetInjectUiBusy(false)
         injectInProgress := 0
         return
@@ -313,28 +315,34 @@ RunInjectFlow:
     }
 
     if !FileExist(adbPath) {
-        MsgBox, 16, , Double check your folder path! It should be the one that contains the MuMuPlayer 12 folder! `nDefault is just C:\Program Files\Netease
-        UpdateInjectUi("Invalid MuMu folder path.", 0)
+        InjectReportError("Double check your folder path! It should be the one that contains the MuMuPlayer 12 folder! `nDefault is just C:\Program Files\Netease", "Invalid MuMu folder path.")
         SetInjectUiBusy(false)
         injectInProgress := 0
         return
     }
 
     if(!adbPorts) {
-        Msgbox, 16, , Invalid port... Check the common issues section in the readme/github guide.
-        UpdateInjectUi("Could not resolve ADB port.", 0)
+        InjectReportError("Invalid port... Check the common issues section in the readme/github guide.", "Could not resolve ADB port.")
         SetInjectUiBusy(false)
         injectInProgress := 0
         return
     }
 
-    filePath := selectedFilePath
+    filePath := ""
+    if (selectedFilePath != "") {
+        if (headless) {
+            filePath := selectedFilePath
+        } else {
+            SplitPath, selectedFilePath, , , , selBaseName
+            if (fileName = "" || fileName = selBaseName)
+                filePath := selectedFilePath
+        }
+    }
     if (filePath = "")
         filePath := A_ScriptDir . "\" . fileName . ".xml"
 
     if(!FileExist(filePath)) {
-        Msgbox, 16, , Can't find XML file: %filePath% ;'
-        UpdateInjectUi("XML file not found.", 0)
+        InjectReportError("Can't find XML file: " . filePath, "XML file not found.")
         SetInjectUiBusy(false)
         injectInProgress := 0
         return
@@ -342,8 +350,7 @@ RunInjectFlow:
     UpdateInjectUi("Connecting to emulator...", 30)
     RunWait, %adbPath% connect %adbHost%:%adbPorts%,, Hide
     if (ErrorLevel != 0) {
-        MsgBox, 16, , Failed to connect ADB on port %adbPorts%.
-        UpdateInjectUi("Connection failed.", 0)
+        InjectReportError("Failed to connect ADB on port " . adbPorts . ".", "Connection failed.")
         SetInjectUiBusy(false)
         injectInProgress := 0
         return
@@ -370,8 +377,10 @@ RunInjectFlow:
         sendFRScript := A_ScriptDir . "\_SendFriendRequest.ahk"
         if (FileExist(sendFRScript)) {
             RunWait, "%A_AhkPath%" "%sendFRScript%" "%winTitle%" "%folderPath%"
-        } else {
+        } else if (!headless) {
             MsgBox, 48, , Cannot find _SendFriendRequest.ahk next to _InjectAccount.ahk.
+        } else {
+            InjectReportError("Cannot find _SendFriendRequest.ahk next to _InjectAccount.ahk.", "Missing _SendFriendRequest.ahk.")
         }
     }
     UpdateInjectUi("Done.", 100)
@@ -402,7 +411,7 @@ findAdbPorts(mumuFolderParam) {
     matchedFolder := ""  ; Create an empty associative array for adbPorts
     mumuFolderPath = %mumuFolderParam%\vms\*
     if !FileExist(mumuFolderPath){
-        MsgBox, 16, , Double check your folder path! It should be the one that contains the MuMuPlayer 12 folder! `nDefault is just C:\Program Files\Netease
+        InjectReportError("Double check your folder path! It should be the one that contains the MuMuPlayer 12 folder! `nDefault is just C:\Program Files\Netease", "Invalid MuMu folder path.")
         return
     }
     ; Loop through all directories in the base folder
@@ -477,23 +486,20 @@ InjectCaptureOutput(command) {
 RunAdbRootCommand(shellCommand) {
     global adbPath, adbPorts, adbHost
     q := Chr(34)
-    sq := Chr(39)
     device := adbHost . ":" . adbPorts
 
-    ; Prefer adb root shell. Nested su/sh -c hangs on MuMu Android 15.
-    rootShellCommand := q . adbPath . q . " -s " . device . " shell " . sq . shellCommand . sq
+    ; Prefer adb root shell with double quotes (single quotes fail on MuMu Android 15).
+    rootShellCommand := q . adbPath . q . " -s " . device . " shell " . q . shellCommand . q
     RunWait, %rootShellCommand%,, Hide
     if (ErrorLevel = 0)
         return 1
 
-    suCommand := q . adbPath . q . " -s " . device . " shell su -c " . sq . shellCommand . sq
+    suCommand := q . adbPath . q . " -s " . device . " shell " . q . "su -c " . shellCommand . q
     RunWait, %suCommand%,, Hide
     if (ErrorLevel = 0)
         return 1
 
-    nonRootCommand := q . adbPath . q . " -s " . device . " shell " . q . shellCommand . q
-    RunWait, %nonRootCommand%,, Hide
-    return (ErrorLevel = 0)
+    return 0
 }
 
 RunAdbPush(localPath, remotePath) {
@@ -503,8 +509,25 @@ RunAdbPush(localPath, remotePath) {
     return (ErrorLevel = 0)
 }
 
+InjectReportError(msg, statusText := "") {
+    global headless, injectFailed
+    injectFailed := true
+    try {
+        logDir := A_ScriptDir . "\..\Logs"
+        if (!FileExist(logDir))
+            FileCreateDir, %logDir%
+        FormatTime, ts, %A_Now%, yyyy-MM-dd HH:mm:ss
+        FileAppend, % ts . " | ERROR | " . StrReplace(msg, "`n", " ") . "`n", %logDir%\InjectAccount.txt
+    } catch {
+    }
+    if (!headless) {
+        MsgBox, 16, , %msg%
+        UpdateInjectUi(statusText != "" ? statusText : msg, 0)
+    }
+}
+
 ShowInjectStepError(stepName) {
-    MsgBox, 16, , Inject failed at step:`n%stepName%
+    InjectReportError("Inject failed at step:`n" . stepName, "Inject failed at: " . stepName)
 }
 
 SetInjectUiBusy(isBusy) {
@@ -572,7 +595,16 @@ loadAccount() {
         Sleep, 200
     }
 
-    loadDir := selectedFilePath
+    loadDir := ""
+    if (selectedFilePath != "") {
+        if (headless) {
+            loadDir := selectedFilePath
+        } else {
+            SplitPath, selectedFilePath, , , , selBaseName
+            if (fileName = "" || fileName = selBaseName)
+                loadDir := selectedFilePath
+        }
+    }
     if (loadDir = "")
         loadDir := A_ScriptDir . "\" . fileName . ".xml"
     else {
@@ -584,7 +616,7 @@ loadAccount() {
 
     ; Make sure the file exists before trying to push it
     if (!FileExist(loadDir)) {
-        MsgBox, 16, Error, Cannot find the XML file: %loadDir%
+        InjectReportError("Cannot find the XML file: " . loadDir, "XML file not found.")
         return 0
     }
 

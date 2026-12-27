@@ -235,16 +235,25 @@ saveAccount() {
         Sleep, 500
 
         FileGetSize, OutputVar, %saveDir%
+        xmlText := ""
+        if (FileExist(saveDir) && OutputVar > 0)
+            FileRead, xmlText, %saveDir%
 
-        if(OutputVar > 0)
+        if (OutputVar > 0 && InStr(xmlText, "<string name=""deviceAccount"">") && InStr(xmlText, "</map>"))
             break
 
-        if(count > 10) {
+        if (FileExist(saveDir))
+            FileDelete, %saveDir%
+
+        if (count > 10) {
+            RunAdbRootCommand("rm -f /sdcard/deviceAccount.xml")
             MsgBox, 16, , Tried 10 times. Failed to extract account.
             return 0
         }
         count++
     }
+
+    RunAdbRootCommand("rm -f /sdcard/deviceAccount.xml")
 
     UpdateExtractUi("Finalizing...", 85)
 
@@ -261,23 +270,20 @@ saveAccount() {
 RunAdbRootCommand(shellCommand) {
     global adbPath, adbPorts, adbHost
     q := Chr(34)
-    sq := Chr(39)
     device := adbHost . ":" . adbPorts
 
-    ; Prefer adb root shell. Nested su/sh -c hangs on MuMu Android 15.
-    rootShellCommand := q . adbPath . q . " -s " . device . " shell " . sq . shellCommand . sq
+    ; Prefer adb root shell with double quotes (single quotes fail on MuMu Android 15).
+    rootShellCommand := q . adbPath . q . " -s " . device . " shell " . q . shellCommand . q
     RunWait, %rootShellCommand%,, Hide
     if (ErrorLevel = 0)
         return 1
 
-    suCommand := q . adbPath . q . " -s " . device . " shell su -c " . sq . shellCommand . sq
+    suCommand := q . adbPath . q . " -s " . device . " shell " . q . "su -c " . shellCommand . q
     RunWait, %suCommand%,, Hide
     if (ErrorLevel = 0)
         return 1
 
-    nonRootCommand := q . adbPath . q . " -s " . device . " shell " . q . shellCommand . q
-    RunWait, %nonRootCommand%,, Hide
-    return (ErrorLevel = 0)
+    return 0
 }
 
 RunAdbPull(remotePath, localPath) {
@@ -340,3 +346,6 @@ RefreshInstances:
     refreshedList := GetInstanceList(folderPath)
     GuiControl,, winTitle, |%refreshedList%
 return
+
+GuiClose:
+    ExitApp

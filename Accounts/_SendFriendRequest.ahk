@@ -322,6 +322,10 @@ DoAddFriends(friendIDs) {
 
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for Social (" . failSafeTime . "/90 seconds)",,,, true)
+        if (failSafeTime >= 90) {
+            LogToFile("Timed out waiting for Social tab (90s)")
+            return false
+        }
     }
 
     ; === PHASE 2: Go to friends list (keep search open) ===
@@ -466,6 +470,11 @@ DoAddFriends(friendIDs) {
 
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             CreateStatusMessage("Processing add friends (" . failSafeTime . "/45 seconds)",,,, true)
+            if (failSafeTime >= 45) {
+                LogToFile("Timed out processing friend ID (45s) | index=" . friendIDIdx)
+                skipCurrentID := true
+                break
+            }
         }
 
         if(skipCurrentID)
@@ -498,6 +507,12 @@ DoAddFriends(friendIDs) {
             break
         else if(FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime))
             adbClick_wbb(80, 365)
+
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+        if (failSafeTime >= 45) {
+            LogToFile("Timed out returning to social hub (45s)")
+            break
+        }
     }
 
     return true

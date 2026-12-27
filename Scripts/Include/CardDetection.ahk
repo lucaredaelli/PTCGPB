@@ -479,6 +479,10 @@ CardDetection_ResolveSavedXml(saveDir, ByRef accountFileName, expectedDeviceAcco
         return ""
 
     timestampPattern := parts[1]
+    if (RegExMatch(parts[1], "^\d+P$"))
+        timestampPattern := parts[2]
+    if (timestampPattern = "" || StrLen(timestampPattern) < 6)
+        return ""
     candidateCount := 0
     matchedCount := 0
     matchedPath := ""

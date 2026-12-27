@@ -1118,12 +1118,32 @@ XM_ExecuteRenamePlan(plan) {
             continue
         }
 
-        account := item.Account.Raw
-        account["fileName"] := item.NewName
-        account["instance"] := item.Account.Instance
-        if (!AccountMetadata_WriteAccountUnlocked(item.Account.DeviceAccount, account)) {
+        deviceAccount := item.Account.DeviceAccount
+        writeOk := false
+        acquireFileLockFn := Func("AccountMetadata_AcquireAccountFileLock")
+        releaseFileLockFn := Func("AccountMetadata_ReleaseAccountFileLock")
+        useFileLock := (acquireFileLockFn && releaseFileLockFn)
+        hLock := useFileLock ? acquireFileLockFn.Call(deviceAccount) : AccountMetadata_AcquireLock()
+        if (hLock) {
+            try {
+                freshAccount := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+                if (!IsObject(freshAccount) || (freshAccount.HasKey("_readFailed") && freshAccount["_readFailed"]))
+                    freshAccount := item.Account.Raw
+                freshAccount["fileName"] := item.NewName
+                freshAccount["instance"] := item.Account.Instance
+                writeOk := AccountMetadata_WriteAccountUnlocked(deviceAccount, freshAccount)
+            } finally {
+                if (useFileLock)
+                    releaseFileLockFn.Call(hLock)
+                else
+                    AccountMetadata_ReleaseLock(hLock)
+            }
+        }
+
+        if (!writeOk) {
+            FileMove, %newPath%, %oldPath%, 0
             errors++
-            listText .= "[Metadata error] " . item.NewName . "`n"
+            listText .= "[Metadata error - rolled back] " . item.OldName . " -> " . item.NewName . "`n"
             continue
         }
 

@@ -5,6 +5,7 @@ killAHK(scriptName := "")
     killed := 0
 
     if(scriptName != "") {
+        prevDetect := A_DetectHiddenWindows
         DetectHiddenWindows, On
         killedPIDs := {}
         killState := {hardKilled: false}
@@ -16,6 +17,7 @@ killAHK(scriptName := "")
         ; mouse-move over it. Sweep the notification area so ghosts clear.
         if (killState.hardKilled)
             RefreshTrayIcons()
+        DetectHiddenWindows, %prevDetect%
     }
 
     return killed
@@ -26,12 +28,14 @@ checkAHK(scriptName := "")
     cnt := 0
 
     if(scriptName != "") {
+        prevDetect := A_DetectHiddenWindows
         DetectHiddenWindows, On
         seenPIDs := {}
         cnt += countAHKWindowsByClass(scriptName, "AutoHotkey", seenPIDs)
         cnt += countAHKWindowsByClass(scriptName, "#32770", seenPIDs)
         cnt += countAHKWindowsByClass(scriptName, "ConsoleWindowClass", seenPIDs)
         cnt += countAHKProcessesByCommandLine(scriptName, seenPIDs)
+        DetectHiddenWindows, %prevDetect%
     }
 
     return cnt
@@ -46,6 +50,11 @@ killAHKWindowsByClass(scriptName, winClass, killedPIDs, killState)
         ID:=IDList%A_Index%
         WinGetTitle, ATitle, ahk_id %ID%
         if (isAHKScriptWindowTitle(ATitle, scriptName)) {
+            if (winClass != "AutoHotkey") {
+                WinGet, procName, ProcessName, ahk_id %ID%
+                if (!RegExMatch(procName, "i)^AutoHotkey"))
+                    continue
+            }
             WinGet, ahkPID, PID, ahk_id %ID%
             if (ahkPID && !killedPIDs.HasKey(ahkPID)) {
                 ; Prefer WM_CLOSE so OnExit runs and the script removes its own
@@ -76,6 +85,11 @@ countAHKWindowsByClass(scriptName, winClass, seenPIDs)
         ID:=IDList%A_Index%
         WinGetTitle, ATitle, ahk_id %ID%
         if (isAHKScriptWindowTitle(ATitle, scriptName)) {
+            if (winClass != "AutoHotkey") {
+                WinGet, procName, ProcessName, ahk_id %ID%
+                if (!RegExMatch(procName, "i)^AutoHotkey"))
+                    continue
+            }
             WinGet, ahkPID, PID, ahk_id %ID%
             if (ahkPID && !seenPIDs.HasKey(ahkPID)) {
                 seenPIDs[ahkPID] := true
@@ -92,19 +106,22 @@ killAHKProcessesByCommandLine(scriptName, killedPIDs, killState)
     killed := 0
     scriptNeedle := "\" . scriptName
 
-    for process in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, Name, CommandLine from Win32_Process Where Name like 'AutoHotkey%'")
-    {
-        commandLine := process.CommandLine
-        if(commandLine != "" && InStr(commandLine, scriptNeedle)) {
-            ahkPID := process.ProcessId
-            if (ahkPID && !killedPIDs.HasKey(ahkPID)) {
-                Process, Close, %ahkPID%
-                Process, WaitClose, %ahkPID%, 2
-                killState.hardKilled := true
-                killedPIDs[ahkPID] := true
-                killed := killed + 1
+    try {
+        for process in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, Name, CommandLine from Win32_Process Where Name like 'AutoHotkey%'")
+        {
+            commandLine := process.CommandLine
+            if(commandLine != "" && InStr(commandLine, scriptNeedle)) {
+                ahkPID := process.ProcessId
+                if (ahkPID && !killedPIDs.HasKey(ahkPID)) {
+                    Process, Close, %ahkPID%
+                    Process, WaitClose, %ahkPID%, 2
+                    killState.hardKilled := true
+                    killedPIDs[ahkPID] := true
+                    killed := killed + 1
+                }
             }
         }
+    } catch {
     }
 
     return killed
@@ -115,16 +132,19 @@ countAHKProcessesByCommandLine(scriptName, seenPIDs)
     cnt := 0
     scriptNeedle := "\" . scriptName
 
-    for process in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, Name, CommandLine from Win32_Process Where Name like 'AutoHotkey%'")
-    {
-        commandLine := process.CommandLine
-        if(commandLine != "" && InStr(commandLine, scriptNeedle)) {
-            ahkPID := process.ProcessId
-            if (ahkPID && !seenPIDs.HasKey(ahkPID)) {
-                seenPIDs[ahkPID] := true
-                cnt := cnt + 1
+    try {
+        for process in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, Name, CommandLine from Win32_Process Where Name like 'AutoHotkey%'")
+        {
+            commandLine := process.CommandLine
+            if(commandLine != "" && InStr(commandLine, scriptNeedle)) {
+                ahkPID := process.ProcessId
+                if (ahkPID && !seenPIDs.HasKey(ahkPID)) {
+                    seenPIDs[ahkPID] := true
+                    cnt := cnt + 1
+                }
             }
         }
+    } catch {
     }
 
     return cnt

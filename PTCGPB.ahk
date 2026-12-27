@@ -3750,12 +3750,14 @@ SaveAllSettings() {
         return false
     }
 
-    if(botConfig.get("debugMode") = 0)
-        botConfig.set("debugMode", 0, "Extra")
-
-    botConfig.set("showcaseLikes", 5, "Extra")
-    botConfig.set("waitForEligibleAccounts", 1, "Extra")
+    savedDebugMode := botConfig.get("debugMode")
     botConfig.loadIniSectionFromSettingsFile("Extra")
+    if (savedDebugMode = 0)
+        botConfig.set("debugMode", 0, "Extra")
+    if (botConfig.get("showcaseLikes") = "")
+        botConfig.set("showcaseLikes", 5, "Extra")
+    if (botConfig.get("waitForEligibleAccounts") = "")
+        botConfig.set("waitForEligibleAccounts", 1, "Extra")
     botConfig.set("stopPreference", botConfig.get("stopPreference"), "Extra")
     botConfig.set("stopPreferenceSingle", botConfig.get("stopPreferenceSingle"), "Extra")
     botConfig.set("stopPreferenceMain", botConfig.get("stopPreferenceMain"), "Extra")
@@ -3835,8 +3837,9 @@ StartBot() {
         MsgBox,To provide a URL for friend IDs, please use the ids.txt API field and leave the Friend ID field empty.
 
         if (botConfig.get("mainIdsURL") = "") {
+            friendUrl := botConfig.get("FriendID")
+            botConfig.set("mainIdsURL", friendUrl)
             botConfig.set("FriendID", "")
-            botConfig.set("mainIdsURL", botConfig.get("FriendID"))
         }
 
         Reload
@@ -3976,7 +3979,8 @@ StartBot() {
         mminutes := Floor(totalSeconds / 60)
 
         packStatus := "Time: " . mminutes . "m | Packs: " . total
-        packStatus .= " | Avg: " . Round(total / mminutes, 2) . " packs/min"
+        avgPacks := (mminutes > 0) ? Round(total / mminutes, 2) : 0
+        packStatus .= " | Avg: " . avgPacks . " packs/min"
 
         if(botConfig.get("heartBeat")) {
             heartbeatIterations := botConfig.get("heartBeatDelay") * 2
@@ -4061,7 +4065,8 @@ StartBot() {
 
                         inPackStatus := instanceNo . ".ahk: "
                         inPackStatus .= "Packs: " . inTotalOpenPacks
-                        inPackStatus .= " | Avg: " . Round(inTotalOpenPacks / mminutes, 2) . " packs/min"
+                        inAvgPacks := (mminutes > 0) ? Round(inTotalOpenPacks / mminutes, 2) : 0
+                        inPackStatus .= " | Avg: " . inAvgPacks . " packs/min"
                         inPackStatus .= " | Last updated: " . timeAgo
 
                         instanceStatusMessage .= "\n" . inPackStatus
@@ -4113,7 +4118,8 @@ SendAllInstancesOfflineStatus() {
     totalSeconds := Round((A_TickCount - rerollTime) / 1000)
     mminutes := Floor(totalSeconds / 60)
     packStatus := "Time: " . mminutes . "m | Packs: " . total
-    packStatus .= " | Avg: " . Round(total / mminutes, 2) . " packs/min"
+    avgPacks := (mminutes > 0) ? Round(total / mminutes, 2) : 0
+    packStatus .= " | Avg: " . avgPacks . " packs/min"
 
     discMessage .= "\n" . packStatus . "\n" . VersionStatusText()
     discMessage .= typeMsg
@@ -4127,7 +4133,7 @@ SendAllInstancesOfflineStatus() {
 
 ReceiveData(wParam, lParam) {
     prof := Prof_Scope(A_ThisFunc)
-    global ProcessedIDs, botMetadata
+    global ProcessedIDs, botMetadata, rerollTime
 
     StringAddress := NumGet(lParam + 2*A_PtrSize)
     receivedString := StrGet(StringAddress)
@@ -4148,10 +4154,12 @@ ReceiveData(wParam, lParam) {
         botMetadata[subID].TotalValue := 0
     }
 
-    botMetadata[subID].StartTime := rerollStartTime
+    botMetadata[subID].StartTime := rerollTime
     botMetadata[subID].TotalValue += receivedValue
     botMetadata[subID].LastReceivedTime := A_TickCount
 
+    if (ProcessedIDs.Count() > 5000)
+        ProcessedIDs := {}
     ProcessedIDs[msgID] := true
 
     return 1

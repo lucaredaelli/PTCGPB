@@ -475,17 +475,24 @@ waitUntilActivatePTCGPApp(){
     prof := Prof_Scope(A_ThisFunc)
     global session, Debug
 
+    startTick := DllCall("kernel32\GetTickCount64", "Int64")
     session.set("baseTime", A_TickCount)
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
+    focusCmd := "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'"
     ADB_LogTrace("waitUntilActivatePTCGPApp started")
     Loop, {
-        result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+        liveShellFn := Func("ADB_HasLiveShell")
+        useLiveShell := liveShellFn ? liveShellFn.Call() : (IsObject(session) && IsObject(session.get("adbShell")))
+        if (useLiveShell)
+            result := adbWriteRaw(focusCmd, true, 2000)
+        else
+            result := CmdRet(adbCommand . " shell """ . focusCmd . """")
         ADB_LogTrace("waitUntilActivatePTCGPApp focus=" . Trim(result))
         if (InStr(result, "jp.pokemon.pokemontcgp"))
             break
 
         Sleep, 200
-        if((A_TickCount - session.get("baseTime")) > 5000){
+        if ((DllCall("kernel32\GetTickCount64", "Int64") - startTick) > 5000) {
             LogWarn("[" . A_ScriptName . "] waitUntilActivatePTCGPApp timed out", "ADB.txt")
             return false
         }
