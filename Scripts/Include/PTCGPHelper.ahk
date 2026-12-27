@@ -701,6 +701,275 @@ GetPtcgpbCardCount(cardId) {
     return res
 }
 
+;-------------------------------------------------------------------------------
+; PTCGPHelper_ParseIsoUtcToEpoch - Parses RFC3339 UTC timestamp
+; (e.g. 2026-12-27T18:42:09.205167587Z) into Unix UTC epoch seconds.
+; Returns 0 if the input cannot be parsed.
+;-------------------------------------------------------------------------------
+PTCGPHelper_ParseIsoUtcToEpoch(isoStr) {
+    isoStr := Trim(isoStr)
+    if (!RegExMatch(isoStr, "^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$", m))
+        return ""
+    if ((m1 + 0) < 1970)
+        return ""
+    ts := m1 . m2 . m3 . m4 . m5 . m6
+    EnvSub, ts, 19700101000000, Seconds
+    return ts + 0
+}
+
+;-------------------------------------------------------------------------------
+; PTCGPHelper_ExtractJsonBracketBlock - Extracts the balanced {...} or [...]
+; block belonging to JSON key `keyName`. Returns "" if missing or null.
+;-------------------------------------------------------------------------------
+PTCGPHelper_ExtractJsonBracketBlock(jsonText, keyName, openChar, closeChar) {
+    totalLen := StrLen(jsonText)
+    searchPos := 1
+    while (RegExMatch(jsonText, "O)""" . keyName . """\s*:\s*", m, searchPos)) {
+        pos := m.Pos(0) + m.Len(0)
+        searchPos := pos
+        if (pos > totalLen)
+            return ""
+        ch := SubStr(jsonText, pos, 1)
+        if (ch != openChar)
+            continue
+        depth := 0
+        inStr := false
+        escaped := false
+        i := pos
+        while (i <= totalLen) {
+            c := SubStr(jsonText, i, 1)
+            if (inStr) {
+                if (escaped) {
+                    escaped := false
+                } else if (c = "\") {
+                    escaped := true
+                } else if (c = """") {
+                    inStr := false
+                }
+            } else {
+                if (c = """") {
+                    inStr := true
+                } else if (c = openChar) {
+                    depth++
+                } else if (c = closeChar) {
+                    depth--
+                    if (depth = 0)
+                        return SubStr(jsonText, pos, i - pos + 1)
+                }
+            }
+            i++
+        }
+        return ""
+    }
+    return ""
+}
+
+;-------------------------------------------------------------------------------
+; PTCGPHelper_SplitTopLevelJsonObjects - Splits a JSON array string `[...]`
+; into an AHK array of its top-level `{...}` element strings.
+;-------------------------------------------------------------------------------
+PTCGPHelper_SplitTopLevelJsonObjects(arrText) {
+    items := []
+    totalLen := StrLen(arrText)
+    if (totalLen < 2)
+        return items
+    depth := 0
+    startPos := 0
+    inStr := false
+    escaped := false
+    i := 1
+    while (i <= totalLen) {
+        c := SubStr(arrText, i, 1)
+        if (inStr) {
+            if (escaped) {
+                escaped := false
+            } else if (c = "\") {
+                escaped := true
+            } else if (c = """") {
+                inStr := false
+            }
+        } else {
+            if (c = """") {
+                inStr := true
+            } else if (c = "{") {
+                if (depth = 0)
+                    startPos := i
+                depth++
+            } else if (c = "}") {
+                depth--
+                if (depth = 0 && startPos > 0) {
+                    items.Push(SubStr(arrText, startPos, i - startPos + 1))
+                    startPos := 0
+                }
+            }
+        }
+        i++
+    }
+    return items
+}
+
+;-------------------------------------------------------------------------------
+; PTCGPHelper_ParseFeedTimelineJson - Parses FeedGetTimelineV1 JSON emitted by
+; `ptcgpb feed-timeline`, applying UTC auto-heal math to challenge_power and
+; filtering out expired or depleted feeds.
+;-------------------------------------------------------------------------------
+PTCGPHelper_ParseFeedTimelineJson(jsonText, nowUtcEpoch := 0) {
+    res := {ok: false, unsupported: false, stamina: -1, rawAmount: -1, autoHealLimit: 5
+        , activeFreeCount: 0, activeLuckyCount: 0, activeLuckyCost0Count: 0
+        , activeSomeoneCount: 0, activeCost0Count: 0, activeCost1Count: 0
+        , activeCost2Count: 0, activeCost3PlusCount: 0, activeTotal: 0
+        , minActiveCost: -1, hasFreePick: false, hasCost1: false, hasAffordablePick: false}
+
+    if (nowUtcEpoch <= 0) {
+        nowUtc := A_NowUTC
+        EnvSub, nowUtc, 19700101000000, Seconds
+        nowUtcEpoch := nowUtc + 0
+    }
+
+    timelineBlock := PTCGPHelper_ExtractJsonBracketBlock(jsonText, "timeline", "{", "}")
+    if (timelineBlock = "")
+        return res
+
+    powerBlock := PTCGPHelper_ExtractJsonBracketBlock(jsonText, "challenge_power", "{", "}")
+    if (powerBlock != "") {
+        rawAmount := 0
+        autoLimit := 5
+        healSec := 43200
+        overHealSec := 0
+        lastHealedEpoch := 0
+        if (RegExMatch(powerBlock, """amount""\s*:\s*(-?\d+)", mAmt))
+            rawAmount := mAmt1 + 0
+        if (RegExMatch(powerBlock, """auto_heal_limit""\s*:\s*(\d+)", mLim))
+            autoLimit := mLim1 + 0
+        if (RegExMatch(powerBlock, """heal_sec_per_power""\s*:\s*(\d+)", mHs))
+            healSec := mHs1 + 0
+        if (RegExMatch(powerBlock, """over_heal_sec""\s*:\s*(\d+)", mOh))
+            overHealSec := mOh1 + 0
+        if (RegExMatch(powerBlock, """last_auto_healed_at""\s*:\s*""([^""]+)""", mLa))
+            lastHealedEpoch := PTCGPHelper_ParseIsoUtcToEpoch(mLa1)
+        res.rawAmount := rawAmount
+        res.autoHealLimit := autoLimit
+        if (rawAmount >= autoLimit) {
+            res.stamina := rawAmount
+        } else if (lastHealedEpoch > 0 && healSec > 0) {
+            elapsed := (nowUtcEpoch - lastHealedEpoch)
+            if (elapsed < 0)
+                elapsed := 0
+            elapsed += overHealSec
+            healed := rawAmount + Floor(elapsed / healSec)
+            res.stamina := (healed > autoLimit) ? autoLimit : healed
+        } else {
+            res.stamina := rawAmount
+        }
+    }
+
+    for _, bucket in ["free_feeds", "lucky_feeds", "someone_feeds"] {
+        arrBlock := PTCGPHelper_ExtractJsonBracketBlock(timelineBlock, bucket, "[", "]")
+        if (arrBlock = "")
+            continue
+        entries := PTCGPHelper_SplitTopLevelJsonObjects(arrBlock)
+        for _, entryJson in entries {
+            ciBlock := PTCGPHelper_ExtractJsonBracketBlock(entryJson, "challenge_info", "{", "}")
+            if (ciBlock = "")
+                continue
+            remCount := 0
+            if (RegExMatch(ciBlock, """remaining_count""\s*:\s*(\d+)", mRem))
+                remCount := mRem1 + 0
+            if (remCount <= 0)
+                continue
+            endEpoch := ""
+            if (RegExMatch(ciBlock, """end_at""\s*:\s*""([^""]+)""", mEnd))
+                endEpoch := PTCGPHelper_ParseIsoUtcToEpoch(mEnd1)
+            if (endEpoch != "" && endEpoch <= (nowUtcEpoch + 5))
+                continue
+            cost := 0
+            if (RegExMatch(ciBlock, """require_feed_stamina""\s*:\s*(\d+)", mCost))
+                cost := mCost1 + 0
+            if (bucket = "free_feeds") {
+                cost := 0
+                res.activeFreeCount++
+            } else if (bucket = "lucky_feeds") {
+                res.activeLuckyCount++
+                if (cost = 0)
+                    res.activeLuckyCost0Count++
+            } else {
+                res.activeSomeoneCount++
+            }
+            if (cost = 0)
+                res.activeCost0Count++
+            else if (cost = 1)
+                res.activeCost1Count++
+            else if (cost = 2)
+                res.activeCost2Count++
+            else
+                res.activeCost3PlusCount++
+            res.activeTotal++
+            if (res.minActiveCost < 0 || cost < res.minActiveCost)
+                res.minActiveCost := cost
+        }
+    }
+
+    res.hasFreePick := (res.activeFreeCount > 0 || res.activeLuckyCost0Count > 0 || res.activeCost0Count > 0)
+    res.hasCost1 := (res.hasFreePick || res.activeCost1Count > 0)
+    res.hasAffordablePick := (res.activeTotal > 0) && (res.hasFreePick || (res.stamina < 0) || (res.minActiveCost >= 0 && res.stamina >= res.minActiveCost))
+    res.ok := true
+    return res
+}
+
+;-------------------------------------------------------------------------------
+; GetPtcgpbFeedTimeline - Reads active Wonder Pick feeds and auto-healed
+; challenge power from game RAM via `ptcgpb feed-timeline`.
+; Gracefully sets session flag & returns {ok: false, unsupported: true} on
+; helper binaries that do not yet expose the `feed-timeline` subcommand.
+;-------------------------------------------------------------------------------
+GetPtcgpbFeedTimeline(maxAttempts := 2, helperBin := "/data/ptcgp/ptcgpb") {
+    prof := Prof_Scope(A_ThisFunc)
+    global session
+
+    res := {ok: false, unsupported: false, stamina: -1, rawAmount: -1, autoHealLimit: 5
+        , activeFreeCount: 0, activeLuckyCount: 0, activeLuckyCost0Count: 0
+        , activeSomeoneCount: 0, activeCost0Count: 0, activeCost1Count: 0
+        , activeCost2Count: 0, activeCost3PlusCount: 0, activeTotal: 0
+        , minActiveCost: -1, hasFreePick: false, hasCost1: false, hasAffordablePick: false}
+
+    useDefaultBin := (helperBin = "/data/ptcgp/ptcgpb")
+    if (useDefaultBin && session.get("ptcgpbFeedTimelineUnsupported")) {
+        res.unsupported := true
+        return res
+    }
+
+    if (useDefaultBin && !EnsurePTCGPBHelperInstalled()) {
+        LogWarn("GetPtcgpbFeedTimeline skipped because the ptcgpb helper could not be installed")
+        return res
+    }
+
+    cmd := "rm -f /data/ptcgp/feed.json; " . helperBin . " feed-timeline --out /data/ptcgp/feed.json 2>&1; rc=$?; echo __FEED_EXIT__=$rc; if [ $rc -eq 0 ] && [ -f /data/ptcgp/feed.json ]; then echo __FEED_JSON__; cat /data/ptcgp/feed.json; fi"
+    Loop, %maxAttempts% {
+        output := Trim(StrReplace(adbWriteRaw(cmd, true, 10000), "`r"), "`n`t ")
+        if (InStr(output, "unknown mode: feed-timeline")) {
+            if (useDefaultBin)
+                session.set("ptcgpbFeedTimelineUnsupported", true)
+            LogDebug("GetPtcgpbFeedTimeline: helper binary does not support feed-timeline yet; using visual fallback", "ADB.txt")
+            res.unsupported := true
+            return res
+        }
+        if (RegExMatch(output, "__FEED_EXIT__=0") && (jsonPos := InStr(output, "__FEED_JSON__"))) {
+            jsonText := Trim(SubStr(output, jsonPos + StrLen("__FEED_JSON__")), "`r`n`t ")
+            parsed := PTCGPHelper_ParseFeedTimelineJson(jsonText)
+            if (parsed.ok)
+                return parsed
+        }
+        if (A_Index < maxAttempts && InStr(output, "no feed timeline")) {
+            Sleep, 400
+            continue
+        }
+        LogDebug("GetPtcgpbFeedTimeline unavailable (attempt " . A_Index . "/" . maxAttempts . "): " . SubStr(output, 1, 200), "ADB.txt")
+        if (A_Index < maxAttempts)
+            Sleep, 400
+    }
+    return res
+}
+
 DownloadPTCGPBHelperToFile(url, localPath) {
     proxyEnabled := 0
     proxyServer := ""

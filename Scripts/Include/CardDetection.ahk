@@ -670,7 +670,7 @@ FoundTradeable(found3Dmnd := 0, found4Dmnd := 0, found1Star := 0, foundGimmighou
     return
 }
 
-CheckCardsSimple(result) {
+CheckCardsSimple(result, discordTitle := "Gift Pack Opening results", discordEmoji := "") {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session
 
@@ -744,8 +744,10 @@ CheckCardsSimple(result) {
             synthScreenShot := CardDetection_CreateSyntheticImage(filteredCards, hasWishlist ? Wishlist_MatchIds(wishlistMatches) : "", 6)
 
         openPack := session.get("openPack")
-        packName := (openPack != "") ? openPack : pack
-        CardDetection_SendS4TDiscord("Gift Pack Opening results", Chr(0x1F381), packName, packDetailsMessage, wishlistMatches, accountFileName, synthScreenShot, savedXmlPath, "\n")
+        packName := (pack != "") ? pack : openPack
+        if (discordEmoji = "")
+            discordEmoji := Chr(0x1F381)
+        CardDetection_SendS4TDiscord(discordTitle, discordEmoji, packName, packDetailsMessage, wishlistMatches, accountFileName, synthScreenShot, savedXmlPath, "\n")
 
         ; Delete synthetic image after sending
         if (synthScreenShot && !botConfig.get("s4tKeepSyntheticScreenshots") && FileExist(synthScreenShot))

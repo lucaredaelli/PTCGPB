@@ -297,6 +297,33 @@ WonderPick_ReturnToList(timeoutSec := 45) {
     }
 }
 
+WonderPick_ProcessPickResult(result) {
+    global botConfig
+
+    if (!IsObject(result))
+        return
+    if (IsObject(result.cards) && result.cards.Length() > 0) {
+        hasMissingRarity := (!IsObject(result.rarity) || result.rarity.Length() < result.cards.Length())
+        if (!hasMissingRarity) {
+            for _, rare in result.rarity {
+                if (!rare)
+                    hasMissingRarity := true
+            }
+        }
+        if (hasMissingRarity) {
+            if (!IsObject(result.rarity))
+                result.rarity := []
+            RecoverPtcgpbCardRarity()
+            CardRarity_RestoreMissing(result.cards, result.rarity)
+        }
+        LogToCardDatabase(result)
+    }
+    if (result.shinedust != "" && (result.shinedust + 0) > 0)
+        AddShinedustToDatabase(result.shinedust)
+    if (botConfig.get("s4tEnabled") && IsObject(result.cards) && result.cards.Length() > 0)
+        CheckCardsSimple(result, "Wonder Pick results", Chr(0x2728))
+}
+
 WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
     global session, botConfig
 
@@ -309,47 +336,94 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
     }
 
     SetGameSpeed(1)
-    stamina := WonderPick_ReadListStamina()
-    if (stamina = 0) {
-        Sleep, 600
-        stamina := WonderPick_ReadListStamina()
-    }
-
+    preferFreePick := false
+    ramHasCost1 := -1
+    ramActive := false
     slotX := ""
     slotY := ""
     scrolledForCost1 := false
-    if ((preferCost1 && stamina >= 1) || stamina = 1) {
-        scrolledForCost1 := true
-        foundCost1 := false
-        maxScrollSteps := 8
-        Loop, % maxScrollSteps + 1 {
-            if (WonderPick_FindVisibleSlot(true, foundX, foundY)) {
-                slotX := foundX
-                slotY := foundY
-                foundCost1 := true
-                break
-            }
-            if (A_Index <= maxScrollSteps) {
-                adbSwipe("270 720 270 280 350")
-                Sleep, 1000
-            }
+
+    feed := GetPtcgpbFeedTimeline(2)
+    if (feed.ok) {
+        ramActive := true
+        stamina := (feed.stamina >= 0) ? feed.stamina : WonderPick_ReadListStamina()
+        ramHasCost1 := feed.hasCost1 ? 1 : 0
+        LogInfo("WonderPick RAM | stamina=" . stamina . " | free=" . feed.activeFreeCount . " lucky=" . feed.activeLuckyCount . " someone=" . feed.activeSomeoneCount . " (c1=" . feed.activeCost1Count . ", c2=" . feed.activeCost2Count . ", c3+=" . feed.activeCost3PlusCount . ", minCost=" . feed.minActiveCost . ")")
+        hasAffordable := (feed.stamina >= 0) ? feed.hasAffordablePick : ((feed.activeTotal > 0) && (feed.hasFreePick || (feed.minActiveCost >= 0 && stamina >= feed.minActiveCost)))
+        if (!hasAffordable) {
+            LogInfo("WonderPick RAM: no affordable pick available (stamina=" . stamina . ", minCost=" . feed.minActiveCost . ", free=" . feed.activeFreeCount . "), exiting immediately")
+            SetGameSpeed(3)
+            CreateStatusMessage("No WonderPick Energy left!",,,, false)
+            TerminateHelper()
+            return {picked: false, exhausted: true, onList: true}
         }
-        if (!foundCost1) {
-            Loop, 3 {
-                adbSwipe("270 280 270 780 300")
-                Sleep, 500
-            }
-            if (stamina >= 2)
+        if (feed.hasFreePick) {
+            preferFreePick := true
+            slotX := 140
+            slotY := 290
+        }
+    } else {
+        stamina := WonderPick_ReadListStamina()
+        if (stamina = 0) {
+            Sleep, 600
+            stamina := WonderPick_ReadListStamina()
+        }
+        if (stamina = 0) {
+            SetGameSpeed(3)
+            CreateStatusMessage("No WonderPick Energy left!",,,, false)
+            TerminateHelper()
+            return {picked: false, exhausted: true, onList: true}
+        }
+    }
+
+    if (!preferFreePick) {
+        if ((preferCost1 && stamina >= 1) || stamina = 1) {
+            if (ramActive && ramHasCost1 = 0) {
+                scrolledForCost1 := false
+                LogInfo("WonderPick RAM: no 1-cost pick in timeline, skipping cost-1 scroll")
                 WonderPick_FindVisibleSlot(false, slotX, slotY)
+            } else {
+                scrolledForCost1 := true
+                foundCost1 := false
+                maxScrollSteps := 8
+                Loop, % maxScrollSteps + 1 {
+                    if (WonderPick_FindVisibleSlot(true, foundX, foundY)) {
+                        slotX := foundX
+                        slotY := foundY
+                        foundCost1 := true
+                        break
+                    }
+                    if (A_Index <= maxScrollSteps) {
+                        adbSwipe("270 720 270 280 350")
+                        Sleep, 1000
+                    }
+                }
+                if (!foundCost1) {
+                    if (stamina = 1) {
+                        LogInfo("WonderPick: stamina=1 and no 1-cost pick found after scroll, exiting")
+                        SetGameSpeed(3)
+                        CreateStatusMessage("No 1-cost WonderPick available!",,,, false)
+                        TerminateHelper()
+                        return {picked: false, exhausted: true, onList: true}
+                    }
+                    Loop, 3 {
+                        adbSwipe("270 280 270 780 300")
+                        Sleep, 500
+                    }
+                    if (stamina >= 2)
+                        WonderPick_FindVisibleSlot(false, slotX, slotY)
+                }
+            }
+        } else if (stamina >= 1) {
+            WonderPick_FindVisibleSlot(false, slotX, slotY)
         }
-    } else if (stamina >= 1) {
-        WonderPick_FindVisibleSlot(false, slotX, slotY)
     }
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     offListNoModalTicks := 0
     sameSlotTaps := 0
+    recoverScrollAttempts := 0
     Loop {
         if (TryWonderPickDexSwipeRegister()) {
             pickAlreadyRevealed := true
@@ -364,10 +438,28 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                     slotX := ""
                     slotY := ""
                     sameSlotTaps := 0
+                    if (preferFreePick)
+                        preferFreePick := false
+                    if (stamina = 0) {
+                        LogInfo("WonderPick: bonus pick slot unreachable and stamina=0, exiting")
+                        SetGameSpeed(3)
+                        CreateStatusMessage("No WonderPick Energy left!",,,, false)
+                        TerminateHelper()
+                        return {picked: false, exhausted: true, onList: true}
+                    }
                     adbSwipe("270 620 270 420 300")
                     Sleep, 800
-                    if (!WonderPick_FindVisibleSlot(preferCost1 || stamina = 1, slotX, slotY) && stamina >= 2)
+                    if ((preferCost1 || stamina = 1) && !scrolledForCost1) {
+                        scrolledForCost1 := true
+                        Loop, 8 {
+                            if (WonderPick_FindVisibleSlot(true, slotX, slotY))
+                                break
+                            adbSwipe("270 720 270 280 350")
+                            Sleep, 1000
+                        }
+                    } else if (!WonderPick_FindVisibleSlot(preferCost1 || stamina = 1, slotX, slotY) && stamina >= 2) {
                         WonderPick_FindVisibleSlot(false, slotX, slotY)
+                    }
                     continue
                 }
                 adbClick_wbb(slotX, slotY)
@@ -399,17 +491,30 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                     Sleep, 1000
                     adbClick_wbb(137, 505)
                     Sleep, 1500
-                    if (stamina >= 1 && !scrolledForCost1) {
+                    maxRecoverAttempts := (stamina >= 2) ? 3 : 1
+                    if (stamina >= 1 && recoverScrollAttempts < maxRecoverAttempts && (stamina >= 2 || !scrolledForCost1)) {
+                        recoverScrollAttempts++
                         scrolledForCost1 := true
                         slotX := ""
                         slotY := ""
-                        foundCost1 := false
+                        foundAlt := false
                         maxScrollSteps := 8
+                        if (stamina >= 2) {
+                            ; Skip past the rejected higher-cost pick before checking cost-2 slots.
+                            adbSwipe("270 720 270 280 350")
+                            Sleep, 1000
+                        }
                         Loop, % maxScrollSteps + 1 {
                             if (WonderPick_FindVisibleSlot(true, foundX, foundY)) {
                                 slotX := foundX
                                 slotY := foundY
-                                foundCost1 := true
+                                foundAlt := true
+                                break
+                            }
+                            if (stamina >= 2 && WonderPick_FindVisibleSlot(false, foundX, foundY)) {
+                                slotX := foundX
+                                slotY := foundY
+                                foundAlt := true
                                 break
                             }
                             if (A_Index <= maxScrollSteps) {
@@ -417,7 +522,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                                 Sleep, 1000
                             }
                         }
-                        if (foundCost1) {
+                        if (foundAlt) {
                             session.set("failSafe", A_TickCount)
                             failSafeTime := 0
                             continue
@@ -434,6 +539,11 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                     Delay(3)
                     SetGameSpeed(3)
                 }
+            } else if (preferFreePick && WonderPick_ConfirmButtonState() = "ok") {
+                offListNoModalTicks := 0
+                adbClick_wbb(198, 456)
+                Delay(3)
+                SetGameSpeed(3)
             }
             if (FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime))
                 break
@@ -489,7 +599,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
 
     result := EvaluatePack()
     if (result) {
-        LogToCardDatabase(result)
+        WonderPick_ProcessPickResult(result)
     }
     return {picked: true, exhausted: false, onList: (stayOnList && backOnList)}
 }
@@ -515,7 +625,7 @@ DoWonderPickOnly(maxPicks := 1, setFlagOnSuccess := true) {
             onList := true
         }
 
-        if (picksDone > 0) {
+        if (picksDone > 0 && session.get("ptcgpbFeedTimelineUnsupported")) {
             remStamina := WonderPick_ReadListStamina()
             if (remStamina = 0) {
                 Sleep, 800
@@ -547,7 +657,7 @@ DoWonderPickOnly(maxPicks := 1, setFlagOnSuccess := true) {
         GoToMain()
 
     if (exhausted) {
-        SetWonderPickMetadataFlag(setFlagOnSuccess ? 24 : 12)
+        SetWonderPickMetadataFlag(12)
     } else if (picksDone > 0 && setFlagOnSuccess) {
         SetWonderPickMetadataFlag(24)
     }
@@ -562,6 +672,7 @@ DoWonderPick() {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if(FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, failSafeTime))
             break
         else if(FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true)){
