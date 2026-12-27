@@ -3,8 +3,7 @@
     botConfigs := {}
     packList := []
 
-    mainConfigUIMap := {"ui_FriendID": "FriendID"
-        , "ui_Instances": "Instances"
+    mainConfigUIMap := {"ui_Instances": "Instances"
         , "ui_Columns": "Columns"
         , "ui_instanceStartDelay": "instanceStartDelay"
         , "ui_runMain": "runMain"
@@ -96,7 +95,8 @@
         , "backupShowcaseIds": 1
         , "backupManualVipIds": 1
         , "backupFriendsGPTested": 1
-        , "backupSpecialEvents": 1}
+        , "backupSpecialEvents": 1
+        , "extraPingUserIds": ""}
 
     generalSettings := {}
     packSettings := {}

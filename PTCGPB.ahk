@@ -33,6 +33,7 @@ SendMode Input
 #Include SpecialEvent.ahk
 #Include MumuHelper.ahk
 #Include Utils.ahk
+#Include FriendLists.ahk
 #Include AccountMetadata.ahk
 #Include GitManager.ahk
 #Include RapidOcrSetup.ahk
@@ -78,6 +79,7 @@ parseDictionaryData("jp")
 parseDictionaryData("cn")
 
 botConfig.loadSettingsToConfig("ALL")
+FriendLists_MigrateLegacyIfNeeded()
 botConfig.setValidPackIDs(session.get("pokemonPackOrder"))
 if (RegExMatch(localVersion, "i)^v?\d+\.\d+\.\d+-") && botConfig.get("updateChannel") != "beta") {
     ; Prerelease builds always follow the beta feed. Stable builds keep the
@@ -334,15 +336,8 @@ NextStep:
     MainGuiName := SGUI
 
     ; === Column 1 (x16, w238): Friend ID, Instance Settings, Bot Settings ===
-    Ui_AddSectionHeader("1", 16, 14, 238, "FRIEND ID", "E5E9F0")
-    Gui, Add, Edit, vui_FriendID x16 y32 w238 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainFriendId cWhite, % ((botConfig.get("FriendID") || botConfig.get("FriendID") = "ERROR") ? botConfig.get("FriendID") : "")
-    g_frameFriendID := Ui_AddInputFrame("1", 16, 32, 238, 22)
-    SpecialEventMgr_PadEdit(hMainFriendId, 6, 3)
-
-    if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
-    }
+    Ui_AddSectionHeader("1", 16, 14, 238, "FRIEND LISTS", "E5E9F0")
+    Gui, Add, Button, vui_FriendListsBtn gShowFriendListsPopup x16 y32 w238 h24 BackgroundTrans, Manage Friend Lists...
 
     ; =================== UI - Instance Settings ===================
     Ui_AddSectionHeader("1", 16, 74, 238, Format("{:U}", GuiLabel(dict["InstanceSettings"])), "E5E9F0")
@@ -450,17 +445,16 @@ NextStep:
     Gui, Add, Button, % "vui_ShopPackButton gShowShopPackSelection x106 y267 w148 h24 BackgroundTrans" . shopPackUiHidden, Loading...
     UpdateShopPackButtonText()
 
-    Gui, Add, Text, x16 y271 w112 cD0D0D0 vui_AccountNameText, % GuiLabel(dict["Txt_AccountName"])
-    Gui, Add, Edit, vui_AccountName x134 y268 w120 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainAccName cWhite Center, % botConfig.get("AccountName")
-    g_frameAccountName := Ui_AddInputFrame("1", 134, 268, 120, 22)
+    Gui, Add, Text, x16 y271 w104 cD0D0D0 vui_AccountNameText, % GuiLabel(dict["Txt_AccountName"])
+    Gui, Add, Edit, vui_AccountName x122 y268 w78 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainAccName cWhite Center, % botConfig.get("AccountName")
+    g_frameAccountName := Ui_AddInputFrame("1", 122, 268, 78, 22)
+    Gui, Add, Button, vui_CustomUsernamesBtn gShowCustomUsernamesPopup x204 y267 w50 h24 BackgroundTrans, Custom
     SpecialEventMgr_PadEdit(hMainAccName, 4, 3)
 
     GuiControlGet, curMethod, , ui_deleteMethod
     UpdateBotSettingsLayout(curMethod)
     UpdateHourglassPackCountVisibility(curMethod)
     if (curMethod = "Create Bots (13P)" || curMethod = "Rename Account") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         if (curMethod = "Create Bots (13P)") {
             GuiControl, Hide, ui_SortByDivider
             GuiControl, Hide, ui_SortByText
@@ -469,6 +463,7 @@ NextStep:
     } else {
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
     }
 
@@ -598,7 +593,7 @@ return
 
 deleteSettings:
     global g_runMainPref, g_mainsPref, g_prevDeleteMethod
-    global g_frameFriendID, g_frameMains, g_frameMinPacks, g_frameAccountName, g_frameWaitTime
+    global g_frameMains, g_frameMinPacks, g_frameAccountName, g_frameWaitTime
     Gui, Submit, NoHide
 
     GuiControlGet, curDeleteMethod, , ui_deleteMethod
@@ -620,8 +615,6 @@ deleteSettings:
     UpdateBotSettingsLayout(curDeleteMethod)
 
     if (curDeleteMethod = "Create Bots (13P)") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -636,13 +629,12 @@ deleteSettings:
         GuiControl, Hide, ui_SortByDropdown
         GuiControl, Show, ui_AccountNameText
         GuiControl, Show, ui_AccountName
+        GuiControl, Show, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, true)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
         ; FriendID kept stored but only used when deleteMethod = "Inject Wonderpick 96P+"
     } else if (curDeleteMethod = "Inject Wonderpick 96P+") {
-        GuiControl, Show, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, true)
         GuiControl, Show, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Show, ui_spendHourglassPackCountText
@@ -657,6 +649,7 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Show, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, true)
@@ -667,8 +660,6 @@ deleteSettings:
         GuiControl, %visible%, ui_Mains
         Ui_SetHwndsVisible("1", g_frameMains, g_runMainPref ? true : false)
     } else if (curDeleteMethod = "Inject 13P+") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Show, ui_spendHourGlass
         GuiControl, Show, ui_hourglassTenPackOpening
         GuiControl, Show, ui_spendHourglassPackCountText
@@ -683,13 +674,12 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
         ; FriendID kept stored but only used when deleteMethod = "Inject Wonderpick 96P+"
     } else if (curDeleteMethod = "Inject Rewards") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -704,12 +694,11 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Rename Account") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -724,12 +713,11 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Show, ui_AccountNameText
         GuiControl, Show, ui_AccountName
+        GuiControl, Show, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, true)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Claim Shop Packs") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -744,12 +732,11 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Battle Tutorial") {
-        GuiControl, Hide, ui_FriendID
-        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -764,6 +751,7 @@ deleteSettings:
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_CustomUsernamesBtn
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
@@ -973,6 +961,12 @@ ShowDiscordSettingsPopup(anchorCtl := "") {
     Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatDelay_Popup x%editX% y%yPos% w64 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsHbDelay cWhite Center, % botConfig.get("heartBeatDelay")
     Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, 64, 22)
     SpecialEventMgr_PadEdit(hDsHbDelay, 2, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Extra Ping User IDs
+    Gui, DiscordSettingsSelect:Add, Edit, vui_extraPingUserIds_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsExtraPing cWhite, % botConfig.get("extraPingUserIds")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsExtraPing, 6, 3)
     yPos += 32
 
     Gui, DiscordSettingsSelect:Add, Progress, x16 y%yPos% w528 h1 Background22262E c22262E, 100
@@ -1024,6 +1018,7 @@ saveDiscordSettings:
         botConfig.set("heartBeatDelay", 30, "General")
     else
         botConfig.set("heartBeatDelay", ui_heartBeatDelay_Popup, "General")
+    botConfig.set("extraPingUserIds", ui_extraPingUserIds_Popup, "General")
 return
 
 DiscordSettingsSelectGuiEscape:
@@ -1691,6 +1686,7 @@ ShowGroupRerollSettings:
     GroupReroll_yBtnExpanded := yPos + 10
     GroupReroll_yBtnCollapsed := GroupReroll_yBtnExpanded - 28
     Gui, GroupRerollSelect:Add, Progress, vui_GroupRerollBotDiv x16 y%GroupReroll_yDivExpanded% w278 h1 Background22262E c22262E, 100
+    Gui, GroupRerollSelect:Add, Button, vui_GroupManualVipsBtn x16 y%GroupReroll_yBtnExpanded% w102 h28 gShowFriendListsPopupManualVip BackgroundTrans, Manual VIPs...
     Gui, GroupRerollSelect:Font, s9 Bold cWhite, Segoe UI
     Gui, GroupRerollSelect:Add, Button, vui_GroupRerollApplyBtn x126 y%GroupReroll_yBtnExpanded% w80 h28 Default gApplyGroupRerollSettings BackgroundTrans, Apply
     Gui, GroupRerollSelect:Font, s9 Norm cWhite, Segoe UI
@@ -1703,6 +1699,7 @@ ShowGroupRerollSettings:
         GuiControl, Hide, ui_gpTestWaitTime_Popup
         Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, false)
         GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivCollapsed%
+        GuiControl, Move, ui_GroupManualVipsBtn, x16 y%GroupReroll_yBtnCollapsed%
         GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnCollapsed%
         GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnCollapsed%
         groupRerollShowH := GroupReroll_yBtnCollapsed + 40
@@ -1722,6 +1719,7 @@ GroupRerollGpTestMode:
         GuiControl, Hide, ui_gpTestWaitTime_Popup
         Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, false)
         GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivCollapsed%
+        GuiControl, Move, ui_GroupManualVipsBtn, x16 y%GroupReroll_yBtnCollapsed%
         GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnCollapsed%
         GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnCollapsed%
         hNow := GroupReroll_yBtnCollapsed + 40
@@ -1730,6 +1728,7 @@ GroupRerollGpTestMode:
         GuiControl, Show, ui_gpTestWaitTime_Popup
         Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, true)
         GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivExpanded%
+        GuiControl, Move, ui_GroupManualVipsBtn, x16 y%GroupReroll_yBtnExpanded%
         GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnExpanded%
         GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnExpanded%
         hNow := GroupReroll_yBtnExpanded + 40
@@ -1996,8 +1995,6 @@ ShowToolsAndSystemSettings:
     yPos += 22
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("slowMotion") ? "Checked" : "") " vui_slowMotion_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", No Speedmod Menu Clicks
     yPos += 22
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useSoloIdsFile") ? "Checked" : "") " vui_UseSoloIdsFile_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Use ids.txt in Solo Reroll
-    yPos += 22
     if (currentDeleteMethod != "Create Bots (13P)") {
         Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveAccountFriendInfo") ? "Checked" : "") " vui_saveAccountFriendInfo_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Save Name + Friend Code
         yPos += 22
@@ -2223,7 +2220,6 @@ saveToolsAndSystemSettings:
     botConfig.set("claimSpecialPack", ui_claimSpecialPack_Popup, "ToolsAndSystem")
     botConfig.set("claimDailyMission", ui_claimDailyMission_Popup, "ToolsAndSystem")
     botConfig.set("slowMotion", ui_slowMotion_Popup, "ToolsAndSystem")
-    botConfig.set("useSoloIdsFile", ui_UseSoloIdsFile_Popup, "ToolsAndSystem")
     if (currentDeleteMethod != "Create Bots (13P)")
         botConfig.set("saveAccountFriendInfo", ui_saveAccountFriendInfo_Popup, "ToolsAndSystem")
     botConfig.set("claimSpecialMissions", ui_claimSpecialMissions_Popup, "ToolsAndSystem")
@@ -2331,11 +2327,9 @@ ShowBackupSettings:
     y += 22
     Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSettingsIni", 1) ? "Checked" : "") " vui_backupSettingsIni x16 y" . y . " w388 cD8DEE9", Settings.ini
     y += 22
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupShowcaseIds", 1) ? "Checked" : "") " vui_backupShowcaseIds x16 y" . y . " w388 cD8DEE9", showcase_ids.txt
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupFriendLists", GetBackupFlag(botConfig, "backupShowcaseIds", 1) || GetBackupFlag(botConfig, "backupManualVipIds", 1)) ? "Checked" : "") " vui_backupFriendLists x16 y" . y . " w388 cD8DEE9", Friend Lists (Config\FriendLists.ini && custom usernames)
     y += 22
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupManualVipIds", 1) ? "Checked" : "") " vui_backupManualVipIds x16 y" . y . " w388 cD8DEE9", manual_vip_ids.txt
-    y += 22
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupFriendsGPTested", 1) ? "Checked" : "") " vui_backupFriendsGPTested x16 y" . y . " w388 cD8DEE9", FriendsGPTested_*.txt
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupFriendsGPTested", 1) ? "Checked" : "") " vui_backupFriendsGPTested x16 y" . y . " w388 cD8DEE9", GP Tested Cache (Config\State\FriendsGPTested_*.txt)
     y += 22
     Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSpecialEvents", 1) ? "Checked" : "") " vui_backupSpecialEvents x16 y" . y . " w388 cD8DEE9", SpecialEvents .sevt (Events + PastEvents)
     y += 28
@@ -2449,7 +2443,7 @@ ValidateAndSaveBackupSettings(requireDiskFolder := false) {
     global botConfig
     global ui_backupIntervalMinutes, ui_diskBackupFolder
     global ui_backupAccountsXml, ui_backupAccountsJson, ui_backupSettingsIni
-    global ui_backupShowcaseIds, ui_backupManualVipIds, ui_backupFriendsGPTested, ui_backupSpecialEvents
+    global ui_backupFriendLists, ui_backupFriendsGPTested, ui_backupSpecialEvents
 
     mins := ui_backupIntervalMinutes + 0
     if (mins < 5) {
@@ -2462,8 +2456,7 @@ ValidateAndSaveBackupSettings(requireDiskFolder := false) {
     SetBackupFlag(botConfig, "backupAccountsXml", ui_backupAccountsXml)
     SetBackupFlag(botConfig, "backupAccountsJson", ui_backupAccountsJson)
     SetBackupFlag(botConfig, "backupSettingsIni", ui_backupSettingsIni)
-    SetBackupFlag(botConfig, "backupShowcaseIds", ui_backupShowcaseIds)
-    SetBackupFlag(botConfig, "backupManualVipIds", ui_backupManualVipIds)
+    SetBackupFlag(botConfig, "backupFriendLists", ui_backupFriendLists)
     SetBackupFlag(botConfig, "backupFriendsGPTested", ui_backupFriendsGPTested)
     SetBackupFlag(botConfig, "backupSpecialEvents", ui_backupSpecialEvents)
 
@@ -2802,7 +2795,7 @@ ShowStartBotConfirmDialog() {
     StartConfirm_AddRow(x0, valX, valW, y, "Instances", instText)
     if (isCreateBots || isRename) {
         acctName := botConfig.get("AccountName")
-        acctText := (acctName != "" && acctName != "ERROR") ? ("Prefix """ . acctName . """ (+ random 1-500)") : "Random (usernames.txt)"
+        acctText := (acctName != "" && acctName != "ERROR") ? ("Prefix """ . acctName . """ (+ random 1-500)") : "Random (custom/default usernames)"
         StartConfirm_AddRow(x0, valX, valW, y, "Account Name", acctText)
     }
     if (sortText != "")
@@ -3509,7 +3502,7 @@ HelpTT_Init() {
     global dict
 
     ; --- Main window: Friend ID / Instance Settings
-    HelpTT_Add("ui_FriendID", "FriendID", "Your main account's Friend ID (16 digits, no dashes or spaces).`nReroll instances use it to send friend requests to your main for God Pack testing.")
+    HelpTT_Add("ui_FriendListsBtn", "FriendLists", "Manage Main Friend ID, Solo Friends (multi-Main), Showcase Likes, and Manual VIPs.")
     HelpTT_Add("ui_Instances", "Instances", "Number of MuMu instances the bot runs in parallel (Main excluded).`nIn the MuMu Multi-Instance Manager, name the instances exactly '1', '2', '3', ...:`nthe bot finds each window by its exact title.")
     HelpTT_Add("ui_Columns", "Columns", "Number of columns used when arranging instance windows on screen.")
     HelpTT_Add("ui_instanceStartDelay", "InstanceStartDelay", "Seconds to wait between starting one instance script and the next.`nIncrease this if instances overload your PC when starting together.")
@@ -3526,7 +3519,10 @@ HelpTT_Init() {
     HelpTT_Add("ui_hourglassTenPackOpening", "hourglassTenPackOpening", "When enabled, the bot uses the 10-pack opening mode while spending hourglasses.")
     HelpTT_Add("ui_spendHourglassPackCount", "spendHourglassPackCount", "Number of packs to open when spending hourglasses.`n0 = open as many as the hourglasses allow.")
     HelpTT_Add("ui_SortByDropdown", "SortBy", "Order in which saved accounts are queued for injection (based on account metadata):`n• Oldest/Newest First: by the date the account last pulled a pack.`n• Fewest/Most Packs First: by the account's pack count.`n• Oldest Last Login: accounts not logged into for the longest time first.")
-    HelpTT_Add("ui_AccountName", "AccountName", "Name prefix used by Create Bots (13P) and Rename Account (adds a random 1-500 suffix; picks randomly from usernames.txt when empty).")
+    HelpTT_Add("ui_AccountName", "AccountName", "Name prefix used by Create Bots (13P) and Rename Account (adds a random 1-500 suffix; picks randomly from custom/default usernames when empty).")
+    HelpTT_Add("ui_CustomUsernamesBtn", "CustomUsernames", "Edit Config\custom_usernames.txt used when Account Name is empty (falls back to Data\usernames_default.txt).")
+    HelpTT_Add("ui_GroupManualVipsBtn", "ManualVips", "Open Manage Friend Lists on the Manual VIPs tab (Config\FriendLists.ini).")
+    HelpTT_Add("ui_extraPingUserIds_Popup", "extraPingUserIds", "Additional Discord user IDs to mention on pings (comma, semicolon, space, or newline separated).")
 
     ; --- Main window: Time Settings
     HelpTT_Add("ui_Delay", "Delay", "Global delay between bot actions, in milliseconds.`nHigher = slower but more reliable (suggested: 250ms).")
@@ -3599,13 +3595,13 @@ HelpTT_Init() {
     HelpTT_Add("ui_TestDiscordWebhooksButton", "testDiscordWebhooks", "Posts a test message to every webhook URL filled in above (no need to Apply first)`nand reports which ones work.")
 
     ; --- Popup: Tools & System
-    HelpTT_Add("ui_showcaseEnabled_Popup", "showcaseEnabled", "When enabled, gives 5 showcase likes per day to players listed in showcase_ids.txt in the bot's folder`n(one Friend ID per line). The daily counter is shared across instances and resets at the server reset.")
+    HelpTT_Add("ui_showcaseEnabled_Popup", "showcaseEnabled", "When enabled, gives 5 showcase likes per day to players listed in Manage Friend Lists -> Showcase Likes (Config\FriendLists.ini).`nThe daily counter is shared across instances and resets at the server reset.")
     HelpTT_Add("ui_inDepthHistoryImport_Popup", "inDepthHistoryImport", "This will recover all entries and also check days that already have entries. It is a slightly more time consuming operation and will run independent of the History flag until disabled.")
     HelpTT_Add("ui_claimSpecialPack_Popup", "claimSpecialPack", "When enabled, accounts become eligible for the weekly special pack. The pack becomes available again every Saturday at 01:00 UTC.")
     HelpTT_Add("ui_claimDailyMission_Popup", "claimDailyMission", "When enabled, claims the daily mission reward of 4 hourglasses on each account.")
     HelpTT_Add("ui_receiveGift_Popup", "receiveGift", "When enabled, opens claimable gifts in the Gift Box once per account (until reset), restarting only if more batches remain.")
     HelpTT_Add("ui_slowMotion_Popup", "slowMotion", "When enabled, skips ModMenu speed buttons (1x/2x/3x). Use only if you run the game without speedModMenu.`nLeave off when the game is sped up with the ModMenu.")
-    HelpTT_Add("ui_UseSoloIdsFile_Popup", "useSoloIdsFile", "When enabled, solo reroll instances add friends from ids.txt in the bot's folder`n(one 16-digit Friend ID per line) instead of only the Friend ID field.")
+    HelpTT_Add("fl_UseSoloList", "useSoloIdsFile", "When enabled, solo reroll instances also add all Friend IDs from the Solo Friends list alongside your Main Friend ID.")
     HelpTT_Add("ui_saveAccountFriendInfo_Popup", "saveAccountFriendInfo", "When enabled, saves each account's in-game name and friend code into its metadata.")
     HelpTT_Add("ui_claimSpecialMissions_Popup", "claimSpecialMissions", "When enabled, claims special event mission rewards according to each active .sevt event's policy in Special Event Manager.")
     HelpTT_Add("ui_wonderpickForEventMissions_Popup", "wonderpickForEventMissions", "Global override: performs a Wonder Pick on every eligible account (once every 24h), even if no event mission needs one.`nFor smart per-event Wonder Picks only when incomplete WP missions exist, use 'Auto-do Wonder Pick' in Special Event Manager instead.")
@@ -3642,8 +3638,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_backupAccountsXml", "backupAccountsXml", "Includes saved account XML files (Accounts\Saved\*.xml) in backups.")
     HelpTT_Add("ui_backupAccountsJson", "backupAccountsJson", "Includes per-account metadata and card JSON files (Accounts\Cards\accounts\*.json) in backups.")
     HelpTT_Add("ui_backupSettingsIni", "backupSettingsIni", "Includes Settings.ini (your bot configuration) in backups.")
-    HelpTT_Add("ui_backupShowcaseIds", "backupShowcaseIds", "Includes showcase_ids.txt (targets for daily Showcase Likes) in backups.")
-    HelpTT_Add("ui_backupManualVipIds", "backupManualVipIds", "Includes manual_vip_ids.txt (manual VIP friend IDs) in backups.")
+    HelpTT_Add("ui_backupFriendLists", "backupFriendLists", "Includes Config\FriendLists.ini and Config\custom_usernames.txt in backups.")
     HelpTT_Add("ui_backupFriendsGPTested", "backupFriendsGPTested", "Includes FriendsGPTested_*.txt history files in backups.")
     HelpTT_Add("ui_backupSpecialEvents", "backupSpecialEvents", "Includes SpecialEvents .sevt files (Events and PastEvents) in backups.")
 
@@ -3843,8 +3838,9 @@ StartBot() {
     }
 
     if (botConfig.get("showcaseEnabled")) {
-        if (!FileExist("showcase_ids.txt")) {
-            MsgBox, 48, Showcase Warning, Showcase is enabled but showcase_ids.txt does not exist.`nPlease create this file in the same directory as the script.
+        FriendLists_MigrateLegacyIfNeeded()
+        if (FriendLists_ReadCodes("ShowcaseIds").Length() = 0) {
+            MsgBox, 48, Showcase Warning, Showcase Likes is enabled, but the Showcase Likes list is empty.`nOpen Manage Friend Lists to add target Friend IDs.
         }
         resetShowcaseLikesIfNewCycle()
     }
@@ -3986,14 +3982,14 @@ StartBot() {
                 offlineAHK := ""
                 Online := []
 
-                heartbeatIni := A_ScriptDir . "\HeartBeat.ini"
+                hbPath := FriendLists_RuntimeDir() . "\HeartBeat.ini"
                 Loop % botConfig.get("Instances") {
-                    IniRead, value, %heartbeatIni%, HeartBeat, Instance%A_Index%
+                    IniRead, value, %hbPath%, HeartBeat, Instance%A_Index%, 0
                     if(value)
                         Online.Push(1)
                     else
                         Online.Push(0)
-                    IniWrite, 0, %heartbeatIni%, HeartBeat, Instance%A_Index%
+                    IniWrite, 0, %hbPath%, HeartBeat, Instance%A_Index%
                 }
 
                 for index, value in Online {
@@ -4008,7 +4004,7 @@ StartBot() {
                 }
 
                 if(botConfig.get("runMain")) {
-                    IniRead, value, %heartbeatIni%, HeartBeat, Main
+                    IniRead, value, %hbPath%, HeartBeat, Main, 0
                     if(value) {
                         if (onlineAHK)
                             onlineAHK := "Main, " . onlineAHK
@@ -4021,7 +4017,7 @@ StartBot() {
                         else
                             offlineAHK := "Main"
                     }
-                    IniWrite, 0, %heartbeatIni%, HeartBeat, Main
+                    IniWrite, 0, %hbPath%, HeartBeat, Main
                 }
 
                 if(offlineAHK = "")
@@ -4703,8 +4699,8 @@ IsSafeManagedRelativePath(relativePath) {
     if (lowered = "accounts\saved\1\readme.md" || lowered = "specialevents\events\.gitkeep")
         return true
 
-    protectedPrefixes := ["backups\", "logs\", "screenshots\", "accounts\saved\"
-        , "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
+    protectedPrefixes := ["backups\", "logs\", "screenshots\", "config\", "runtime\", "cache\"
+        , "accounts\saved\", "accounts\godpacks\", "accounts\trades\", "accounts\specificcards\"
         , "accounts\cards\accounts\", "accounts\cards\collections\"
         , "specialevents\events\", "specialevents\pastevents\"]
     for _, prefix in protectedPrefixes {
@@ -4818,4 +4814,254 @@ return
 ~+F12::
     ListVars
     Pause ; 변수 목록을 확인하기 위해 스크립트를 잠시 멈춥니다.
+return
+
+ShowFriendListsPopupManualVip:
+    g_flInitialTab := 3
+    Gosub, ShowFriendListsPopup_Open
+return
+
+ShowFriendListsPopup:
+    g_flInitialTab := 1
+ShowFriendListsPopup_Open:
+    FriendLists_MigrateLegacyIfNeeded()
+    mainId := botConfig.get("FriendID")
+    if (mainId = "ERROR")
+        mainId := ""
+    useSoloList := (botConfig.get("useSoloIdsFile") + 0) ? 1 : 0
+    soloText := FriendLists_EntriesToText(FriendLists_ReadSectionEntries("SoloFriends"))
+    showText := FriendLists_EntriesToText(FriendLists_ReadSectionEntries("ShowcaseIds"))
+    vipText := FriendLists_EntriesToText(FriendLists_ReadSectionEntries("ManualVips"))
+    g_flInitSolo := soloText
+    g_flInitShow := showText
+    g_flInitVip := vipText
+
+    Gui, FriendListsSelect:Destroy
+    Gui, FriendListsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +Owner1, Manage Friend Lists
+    Gui, FriendListsSelect:Color, 0B0C0E, 15171B
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Segoe UI
+
+    Gui, FriendListsSelect:Add, Tab3, x12 y10 w436 h318 vfl_Tabs +Background0B0C0E cD8DEE9, Main & Solo|Showcase Likes|Manual VIPs
+
+    Gui, FriendListsSelect:Tab, 1
+    Gui, FriendListsSelect:Font, s9 Norm cD0D0D0, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y44 w96 h18 Background0B0C0E, Main Friend ID
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Edit, x124 y41 w312 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhFlMainId vfl_MainFriendId Background15171B cWhite, %mainId%
+    Ui_AddInputFrame("FriendListsSelect", 124, 41, 312, 22)
+    SpecialEventMgr_PadEdit(hFlMainId, 6, 3)
+    Gui, FriendListsSelect:Add, Progress, x24 y72 w412 h1 Background22262E c22262E, 100
+    Gui, FriendListsSelect:Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, FriendListsSelect:Add, Checkbox, % (useSoloList ? "Checked " : "") . "vfl_UseSoloList x24 y81 w260 Background0B0C0E cD8DEE9", Use Solo Friend List (multi-Main)
+    Gui, FriendListsSelect:Font, s8 Norm c95A1A8, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y102 w412 h16 Background0B0C0E, Extra Solo Wonderpick friends. One 16-digit ID per line.
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Consolas
+    Gui, FriendListsSelect:Add, Edit, x24 y122 w412 h150 +Multi +VScroll +WantReturn -Wrap -E0x200 vfl_SoloEdit gFriendListsOnSoloChange Background15171B cWhite, %soloText%
+    Ui_AddInputFrame("FriendListsSelect", 24, 122, 412, 150)
+    Gui, FriendListsSelect:Font, s8 Norm c6CC644, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y276 w412 h16 vfl_SoloStatus Background0B0C0E,
+    Gui, FriendListsSelect:Font, s8 Norm cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Button, x24 y296 w126 h24 gFriendListsFormatSolo BackgroundTrans, Format && Dedupe
+    Gui, FriendListsSelect:Add, Button, x156 y296 w100 h24 gFriendListsImportSolo BackgroundTrans, Import .txt...
+
+    Gui, FriendListsSelect:Tab, 2
+    Gui, FriendListsSelect:Font, s8 Norm c95A1A8, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y42 w412 h16 Background0B0C0E, Daily Showcase Like targets. One 16-digit ID per line.
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Consolas
+    Gui, FriendListsSelect:Add, Edit, x24 y62 w412 h210 +Multi +VScroll +WantReturn -Wrap -E0x200 vfl_ShowEdit gFriendListsOnShowChange Background15171B cWhite, %showText%
+    Ui_AddInputFrame("FriendListsSelect", 24, 62, 412, 210)
+    Gui, FriendListsSelect:Font, s8 Norm c6CC644, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y276 w412 h16 vfl_ShowStatus Background0B0C0E,
+    Gui, FriendListsSelect:Font, s8 Norm cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Button, x24 y296 w126 h24 gFriendListsFormatShow BackgroundTrans, Format && Dedupe
+    Gui, FriendListsSelect:Add, Button, x156 y296 w100 h24 gFriendListsImportShow BackgroundTrans, Import .txt...
+
+    Gui, FriendListsSelect:Tab, 3
+    Gui, FriendListsSelect:Font, s8 Norm c95A1A8, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y42 w412 h16 Background0B0C0E, Protected VIPs for Main GP Test. One 16-digit ID per line.
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Consolas
+    Gui, FriendListsSelect:Add, Edit, x24 y62 w412 h210 +Multi +VScroll +WantReturn -Wrap -E0x200 vfl_VipEdit gFriendListsOnVipChange Background15171B cWhite, %vipText%
+    Ui_AddInputFrame("FriendListsSelect", 24, 62, 412, 210)
+    Gui, FriendListsSelect:Font, s8 Norm c6CC644, Segoe UI
+    Gui, FriendListsSelect:Add, Text, x24 y276 w412 h16 vfl_VipStatus Background0B0C0E,
+    Gui, FriendListsSelect:Font, s8 Norm cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Button, x24 y296 w126 h24 gFriendListsFormatVip BackgroundTrans, Format && Dedupe
+    Gui, FriendListsSelect:Add, Button, x156 y296 w100 h24 gFriendListsImportVip BackgroundTrans, Import .txt...
+    Gui, FriendListsSelect:Add, Button, x262 y296 w80 h24 gFriendListsRefreshVip BackgroundTrans, Refresh
+
+    Gui, FriendListsSelect:Tab
+    Gui, FriendListsSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Button, x274 y336 w84 h28 Default gFriendListsSave BackgroundTrans, Save
+    Gui, FriendListsSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, FriendListsSelect:Add, Button, x364 y336 w84 h28 gFriendListsCancel BackgroundTrans, Cancel
+
+    if (g_flInitialTab > 1)
+        GuiControl, FriendListsSelect:Choose, fl_Tabs, %g_flInitialTab%
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_SoloEdit", "fl_SoloStatus")
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_ShowEdit", "fl_ShowStatus")
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_VipEdit", "fl_VipStatus")
+    Ui_ApplyDarkTheme("FriendListsSelect")
+    Gui, FriendListsSelect:Show, w460 h372
+return
+
+FriendListsOnSoloChange:
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_SoloEdit", "fl_SoloStatus")
+return
+FriendListsOnShowChange:
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_ShowEdit", "fl_ShowStatus")
+return
+FriendListsOnVipChange:
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_VipEdit", "fl_VipStatus")
+return
+
+FriendListsFormatSolo:
+    GuiControlGet, raw, FriendListsSelect:, fl_SoloEdit
+    FriendLists_ParseText(raw, valid, bad)
+    GuiControl, FriendListsSelect:, fl_SoloEdit, % FriendLists_EntriesToText(valid)
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_SoloEdit", "fl_SoloStatus")
+return
+FriendListsFormatShow:
+    GuiControlGet, raw, FriendListsSelect:, fl_ShowEdit
+    FriendLists_ParseText(raw, valid, bad)
+    GuiControl, FriendListsSelect:, fl_ShowEdit, % FriendLists_EntriesToText(valid)
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_ShowEdit", "fl_ShowStatus")
+return
+FriendListsFormatVip:
+    GuiControlGet, raw, FriendListsSelect:, fl_VipEdit
+    FriendLists_ParseText(raw, valid, bad)
+    GuiControl, FriendListsSelect:, fl_VipEdit, % FriendLists_EntriesToText(valid)
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_VipEdit", "fl_VipStatus")
+return
+
+FriendListsImportSolo:
+    Gui, FriendListsSelect:+OwnDialogs
+    FileSelectFile, sel, 3, , Import Solo Friend IDs, Text Files (*.txt)
+    if (sel != "" && FileExist(sel)) {
+        FileRead, raw, *P65001 %sel%
+        GuiControlGet, cur, FriendListsSelect:, fl_SoloEdit
+        combined := (Trim(cur) != "" ? cur . "`r`n" : "") . raw
+        FriendLists_ParseText(combined, valid, bad)
+        GuiControl, FriendListsSelect:, fl_SoloEdit, % FriendLists_EntriesToText(valid)
+        FriendLists_UpdateValidationText("FriendListsSelect", "fl_SoloEdit", "fl_SoloStatus")
+    }
+return
+FriendListsImportShow:
+    Gui, FriendListsSelect:+OwnDialogs
+    FileSelectFile, sel, 3, , Import Showcase Friend IDs, Text Files (*.txt)
+    if (sel != "" && FileExist(sel)) {
+        FileRead, raw, *P65001 %sel%
+        GuiControlGet, cur, FriendListsSelect:, fl_ShowEdit
+        combined := (Trim(cur) != "" ? cur . "`r`n" : "") . raw
+        FriendLists_ParseText(combined, valid, bad)
+        GuiControl, FriendListsSelect:, fl_ShowEdit, % FriendLists_EntriesToText(valid)
+        FriendLists_UpdateValidationText("FriendListsSelect", "fl_ShowEdit", "fl_ShowStatus")
+    }
+return
+FriendListsImportVip:
+    Gui, FriendListsSelect:+OwnDialogs
+    FileSelectFile, sel, 3, , Import Manual VIP Friend IDs, Text Files (*.txt)
+    if (sel != "" && FileExist(sel)) {
+        FileRead, raw, *P65001 %sel%
+        GuiControlGet, cur, FriendListsSelect:, fl_VipEdit
+        combined := (Trim(cur) != "" ? cur . "`r`n" : "") . raw
+        FriendLists_ParseText(combined, valid, bad)
+        GuiControl, FriendListsSelect:, fl_VipEdit, % FriendLists_EntriesToText(valid)
+        FriendLists_UpdateValidationText("FriendListsSelect", "fl_VipEdit", "fl_VipStatus")
+    }
+return
+
+FriendListsRefreshVip:
+    vipText := FriendLists_EntriesToText(FriendLists_ReadSectionEntries("ManualVips"))
+    GuiControl, FriendListsSelect:, fl_VipEdit, %vipText%
+    FriendLists_UpdateValidationText("FriendListsSelect", "fl_VipEdit", "fl_VipStatus")
+return
+
+FriendListsSave:
+    Gui, FriendListsSelect:+OwnDialogs
+    Gui, FriendListsSelect:Submit, NoHide
+    cleanMain := RegExReplace(Trim(fl_MainFriendId), "[\s\-]", "")
+    if (cleanMain != "" && !RegExMatch(cleanMain, "^\d{16}$")) {
+        MsgBox, 48, Invalid Main Friend ID, Main Friend ID must be 16 digits (or empty).
+        return
+    }
+    okSolo := FriendLists_ParseText(fl_SoloEdit, eSolo, bSolo)
+    okShow := FriendLists_ParseText(fl_ShowEdit, eShow, bShow)
+    okVip := FriendLists_ParseText(fl_VipEdit, eVip, bVip)
+    badTotal := bSolo.Length() + bShow.Length() + bVip.Length()
+    if (badTotal > 0) {
+        MsgBox, 52, Invalid Friend IDs, % badTotal . " invalid line(s) found and will be skipped.`n`nSave the valid entries anyway?"
+        IfMsgBox, No
+            return
+    }
+    newUseSolo := fl_UseSoloList ? 1 : 0
+    botConfig.set("FriendID", cleanMain, "General")
+    botConfig.set("useSoloIdsFile", newUseSolo, "ToolsAndSystem")
+    settingsIni := FriendLists_BaseDir() . "\Settings.ini"
+    IniWrite, %cleanMain%, %settingsIni%, General, FriendID
+    IniWrite, %newUseSolo%, %settingsIni%, ToolsAndSystem, useSoloIdsFile
+    if (fl_SoloEdit != g_flInitSolo)
+        FriendLists_WriteSection("SoloFriends", eSolo)
+    if (fl_ShowEdit != g_flInitShow)
+        FriendLists_WriteSection("ShowcaseIds", eShow)
+    if (fl_VipEdit != g_flInitVip)
+        FriendLists_WriteSection("ManualVips", eVip)
+    Gui, FriendListsSelect:Destroy
+    Gui, 1:Default
+return
+
+FriendListsCancel:
+FriendListsSelectGuiClose:
+FriendListsSelectGuiEscape:
+    Gui, FriendListsSelect:Destroy
+    Gui, 1:Default
+return
+
+ShowCustomUsernamesPopup:
+    FriendLists_MigrateLegacyIfNeeded()
+    cuPath := FriendLists_CustomUsernamesPath()
+    cuText := ""
+    if (FileExist(cuPath))
+        FileRead, cuText, *P65001 %cuPath%
+    Gui, CustomUsernamesSelect:Destroy
+    Gui, CustomUsernamesSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +AlwaysOnTop, Custom Random Usernames
+    Gui, CustomUsernamesSelect:Color, 0B0C0E, 15171B
+    Gui, CustomUsernamesSelect:Font, s8 Norm c95A1A8, Segoe UI
+    Gui, CustomUsernamesSelect:Add, Text, x16 y12 w328 h16 Background0B0C0E, One username per line (empty = default list).
+    Gui, CustomUsernamesSelect:Font, s9 Norm cWhite, Consolas
+    Gui, CustomUsernamesSelect:Add, Edit, x16 y34 w328 h216 +Multi +VScroll +WantReturn -Wrap -E0x200 vcu_Edit Background15171B cWhite, %cuText%
+    Ui_AddInputFrame("CustomUsernamesSelect", 16, 34, 328, 216)
+    Gui, CustomUsernamesSelect:Font, s8 Norm cWhite, Segoe UI
+    Gui, CustomUsernamesSelect:Add, Button, x16 y262 w74 h26 gCustomUsernamesClear BackgroundTrans, Clear
+    Gui, CustomUsernamesSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, CustomUsernamesSelect:Add, Button, x172 y262 w82 h26 Default gCustomUsernamesSave BackgroundTrans, Save
+    Gui, CustomUsernamesSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, CustomUsernamesSelect:Add, Button, x262 y262 w82 h26 gCustomUsernamesCancel BackgroundTrans, Cancel
+    Ui_ApplyDarkTheme("CustomUsernamesSelect")
+    Gui, CustomUsernamesSelect:Show, w360 h300
+return
+
+CustomUsernamesClear:
+    GuiControl, CustomUsernamesSelect:, cu_Edit,
+return
+
+CustomUsernamesSave:
+    Gui, CustomUsernamesSelect:Submit, NoHide
+    cuPath := FriendLists_CustomUsernamesPath()
+    if (Trim(cu_Edit) = "") {
+        if (FileExist(cuPath))
+            FileDelete, %cuPath%
+    } else {
+        if (FileExist(cuPath))
+            FileDelete, %cuPath%
+        FileAppend, %cu_Edit%, %cuPath%, UTF-8-RAW
+    }
+    Gui, CustomUsernamesSelect:Destroy
+    Gui, 1:Default
+return
+
+CustomUsernamesCancel:
+CustomUsernamesSelectGuiClose:
+CustomUsernamesSelectGuiEscape:
+    Gui, CustomUsernamesSelect:Destroy
+    Gui, 1:Default
 return
