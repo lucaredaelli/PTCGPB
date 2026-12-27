@@ -1,7 +1,9 @@
 ﻿IsGitRepo(path) {
-    tmpFile := A_Temp . "\ptcgpb_git_check.txt"
+    tmpFile := A_Temp . "\ptcgpb_git_check_" . DllCall("GetCurrentProcessId", "UInt") . ".txt"
     RunWait, %ComSpec% /c git -C "%path%" rev-parse --git-dir > "%tmpFile%" 2>&1,, Hide
     FileRead, output, %tmpFile%
+    if (FileExist(tmpFile))
+        FileDelete, %tmpFile%
     return (Trim(output) != "" && !RegExMatch(output, "not a git repository"))
 }
 
@@ -14,12 +16,12 @@ BuildBackupPaths(cfg) {
         paths.Push({path: "Accounts/Cards/accounts", suffix: ".json"})
     if (GetBackupFlag(cfg, "backupSettingsIni", 1))
         paths.Push({path: "Settings.ini"})
-    if (GetBackupFlag(cfg, "backupShowcaseIds", 1))
-        paths.Push({path: "showcase_ids.txt"})
-    if (GetBackupFlag(cfg, "backupManualVipIds", 1))
-        paths.Push({path: "manual_vip_ids.txt"})
+    if (GetBackupFlag(cfg, "backupFriendLists", GetBackupFlag(cfg, "backupShowcaseIds", 1) || GetBackupFlag(cfg, "backupManualVipIds", 1))) {
+        paths.Push({path: "Config/FriendLists.ini"})
+        paths.Push({path: "Config/custom_usernames.txt"})
+    }
     if (GetBackupFlag(cfg, "backupFriendsGPTested", 1))
-        paths.Push({path: "FriendsGPTested_*.txt"})
+        paths.Push({path: "Config/State/FriendsGPTested_*.txt"})
     if (GetBackupFlag(cfg, "backupSpecialEvents", 1)) {
         paths.Push({path: "SpecialEvents/Events", suffix: ".sevt"})
         paths.Push({path: "SpecialEvents/PastEvents", suffix: ".sevt"})
@@ -32,8 +34,7 @@ BackupCategoriesSelected(cfg) {
     return (GetBackupFlag(cfg, "backupAccountsXml", 1)
         || GetBackupFlag(cfg, "backupAccountsJson", 1)
         || GetBackupFlag(cfg, "backupSettingsIni", 1)
-        || GetBackupFlag(cfg, "backupShowcaseIds", 1)
-        || GetBackupFlag(cfg, "backupManualVipIds", 1)
+        || GetBackupFlag(cfg, "backupFriendLists", GetBackupFlag(cfg, "backupShowcaseIds", 1) || GetBackupFlag(cfg, "backupManualVipIds", 1))
         || GetBackupFlag(cfg, "backupFriendsGPTested", 1)
         || GetBackupFlag(cfg, "backupSpecialEvents", 1))
 }
@@ -76,13 +77,21 @@ EnsureDirExists(dirPath) {
 
 BackupCopyFile(srcFile, destFile, logFile) {
     try {
+        if (FileExist(destFile)) {
+            FileGetSize, srcSize, %srcFile%
+            FileGetSize, dstSize, %destFile%
+            FileGetTime, srcTime, %srcFile%, M
+            FileGetTime, dstTime, %destFile%, M
+            if (srcSize = dstSize && srcTime = dstTime)
+                return "skipped"
+        }
         FileCopy, %srcFile%, %destFile%, 1
         if (!ErrorLevel)
-            return true
+            return "copied"
     } catch {
     }
     LogWarn("Disk backup copy failed (err=" . A_LastError . "): " . srcFile . " -> " . destFile, logFile)
-    return false
+    return ""
 }
 
 BackupDeleteFile(filePath) {
@@ -140,6 +149,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
         srcRoot := RegExReplace(srcRoot, "\\+$")
         destFolder := RegExReplace(destFolder, "\\+$")
         copied := 0
+        skipped := 0
         pruned := 0
         copyFailed := false
 
@@ -164,8 +174,11 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
+                    copyRes := BackupCopyFile(A_LoopFileFullPath, destFile, logFile)
+                    if (copyRes = "copied")
                         copied++
+                    else if (copyRes = "skipped")
+                        skipped++
                     else
                         copyFailed := true
                 }
@@ -181,8 +194,11 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
+                    copyRes := BackupCopyFile(A_LoopFileFullPath, destFile, logFile)
+                    if (copyRes = "copied")
                         copied++
+                    else if (copyRes = "skipped")
+                        skipped++
                     else
                         copyFailed := true
                 }
@@ -200,8 +216,11 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
+                    copyRes := BackupCopyFile(A_LoopFileFullPath, destFile, logFile)
+                    if (copyRes = "copied")
                         copied++
+                    else if (copyRes = "skipped")
+                        skipped++
                     else
                         copyFailed := true
                 }
@@ -214,8 +233,11 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                     copyFailed := true
                     continue
                 }
-                if (BackupCopyFile(absPath, destFile, logFile))
+                copyRes := BackupCopyFile(absPath, destFile, logFile)
+                if (copyRes = "copied")
                     copied++
+                else if (copyRes = "skipped")
+                    skipped++
                 else
                     copyFailed := true
             }
@@ -283,7 +305,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                 }
             }
         }
-        LogInfo("Disk backup complete. Copied " . copied . " file(s), pruned " . pruned . " stale file(s) to " . destFolder, logFile)
+        LogInfo("Disk backup complete. Copied " . copied . " file(s), unchanged " . skipped . " file(s), pruned " . pruned . " stale file(s) to " . destFolder, logFile)
         return True
     } catch e {
         LogError("Disk backup error: " . e.Message, logFile)
@@ -307,7 +329,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
 ; =======================================================================
 CommitAndPushGit(gitRoot, logFile, pathsList) {
     try {
-        tmpFile := A_Temp . "\ptcgpb_git_diff.txt"
+        tmpFile := A_Temp . "\ptcgpb_git_diff_" . DllCall("GetCurrentProcessId", "UInt") . ".txt"
         gitHistoryFile := gitRoot . "\git_history.csv"
 
         ; Build git add command - skip missing single files / directories
@@ -353,6 +375,11 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
 
         ; Get staged changes
         RunWait, %ComSpec% /c git -C "%gitRoot%" diff --cached --name-status > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+        if (ErrorLevel) {
+            FileRead, diffErr, %tmpFile%
+            LogWarn("git diff --cached failed (exit=" . ErrorLevel . "): " . Trim(diffErr), logFile)
+            return False
+        }
         FileRead, diffOutput, %tmpFile%
         LogDebug("git diff --cached --name-status output: " . diffOutput, logFile)
 
@@ -428,12 +455,17 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
             return False
         }
 
+        pushExit := 0
+        pushOutput := ""
         try {
             ; Push
             RunWait, %ComSpec% /c git -C "%gitRoot%" push > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+            pushExit := ErrorLevel
             FileRead, pushOutput, %tmpFile%
             LogDebug("git push output: " . pushOutput, logFile)
         } catch pushError {
+            pushExit := 1
+            pushOutput := pushError.Message
             LogError("Git push error: " . pushError.Message, logFile)
         }
 
@@ -444,10 +476,18 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
         FormatTime, nowStr, %A_Now%, yyyy-MM-dd HH:mm:ss
         FileAppend, % nowStr . "," . commitMsg . "`n", %gitHistoryFile%
 
+        if (pushExit != 0) {
+            LogWarn("Git commit succeeded locally, but git push failed (exit " . pushExit . "): " . Trim(pushOutput, "`r`n`t "), logFile)
+            return False
+        }
+
         LogInfo("Git auto-commit complete.", logFile)
     } catch e {
         LogError("Git auto-commit error: " . e.Message, logFile)
         return False
+    } finally {
+        if (tmpFile != "" && FileExist(tmpFile))
+            FileDelete, %tmpFile%
     }
     return True
 }

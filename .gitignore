@@ -91,3 +91,10 @@ apks/
 
 # RapidOCR engine
 /rapidocr/
+
+# Clean Runtime & local user config lists
+/Runtime/
+/Config/FriendLists.ini
+/Config/State/
+/Config/LegacyBackup/
+/Config/custom_usernames.txt
