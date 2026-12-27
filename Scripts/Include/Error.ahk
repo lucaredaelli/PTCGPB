@@ -17,8 +17,8 @@ errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData"
 errorFuncList["Common_PopupXButtonInMain"] := Func("procError_NewsPopup")
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
-    global needlesDict, errorImageList, errorFuncList, interceptProc
-    static lastCheckTick := 0
+    global needlesDict, errorImageList, errorFuncList, interceptProc, g_speedModMenuChanging
+    static lastCheckTick := 0, lastSpeedModCheck := 0
 
     if (interceptProc)
         return
@@ -28,6 +28,7 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         return
     lastCheckTick := now
 
+    matched := false
     imagePath := A_ScriptDir . "\Needles\"
     For key, value in errorImageList {
         needleObj := needlesDict.Get(value)
@@ -38,10 +39,20 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
         if (vRet = 1) {
+            matched := true
             if (value != "Common_PopupXButtonInMain")
                 LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
             break
+        }
+    }
+
+    now64 := DllCall("kernel32\GetTickCount64", "Int64")
+    if (!matched && !g_speedModMenuChanging && (now64 - lastSpeedModCheck) >= 2000) {
+        lastSpeedModCheck := now64
+        if ((isOpenFn := Func("IsSpeedModMenuOpen")) && (closeFn := Func("CloseSpeedModMenu")) && isOpenFn.Call()) {
+            LogWarn("SpeedMod menu detected stuck open - closing", "ADB.txt")
+            closeFn.Call(5)
         }
     }
 

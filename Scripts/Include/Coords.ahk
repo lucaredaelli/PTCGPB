@@ -402,16 +402,77 @@ SetGameSpeedByShortcut(speed) {
     return sent
 }
 
+; Checks a 1px vertical strip captured at x=100, y=94..113 (plus MuMuBias)
+; for the SpeedMod header's #2C6FD9 blue line surrounded by #1A1A1A dark UI.
+SpeedMod_StripHasHeaderBlueAndDark(pStrip, stripH := 20) {
+    if (!pStrip)
+        return false
+    hasBlue := false
+    darkCount := 0
+    Loop, %stripH% {
+        argb := Gdip_GetPixel(pStrip, 0, A_Index - 1)
+        r := (argb >> 16) & 0xFF
+        g := (argb >> 8) & 0xFF
+        b := argb & 0xFF
+        if (r <= 80 && g >= 85 && g <= 165 && b >= 180)
+            hasBlue := true
+        else if (r >= 16 && r <= 36 && g >= 16 && g <= 36 && b >= 16 && b <= 36)
+            darkCount++
+    }
+    return (hasBlue && darkCount >= 4)
+}
+
+IsSpeedModMenuOpen() {
+    global g_mumuHwnd, needlesDict
+    if (!g_mumuHwnd || !IsObject(needlesDict))
+        return false
+    needleObj := needlesDict.Get("Common_SpeedModMenuButton")
+    if (!needleObj)
+        return false
+    path := A_ScriptDir . "\Needles\" . needleObj.imageName . ".png"
+    pNeedle := GetNeedle(path)
+    yBias := MuMuBias()
+    vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
+        , needleObj.coords.endX, needleObj.coords.endY, 10, vPosXY, yBias)
+    if (vRet != 1)
+        return false
+    pStrip := CaptureClientBitmap(g_mumuHwnd, 100, 94 + yBias, 100, 113 + yBias)
+    if (!pStrip)
+        return false
+    isOpen := SpeedMod_StripHasHeaderBlueAndDark(pStrip, 20)
+    Gdip_DisposeImage(pStrip)
+    return isOpen
+}
+
+CloseSpeedModMenu(maxAttempts := 5) {
+    Loop, %maxAttempts% {
+        if (A_Index <= 2)
+            adbClick_wbb(47, 291) ; center of HIDE/KILL (HOLD)
+        else
+            adbClick_wbb(173, 291) ; fallback: center of MINIMIZE
+        Sleep, 400
+        if (!IsSpeedModMenuOpen())
+            return true
+    }
+    LogWarn("CloseSpeedModMenu: SpeedMod menu still open after " . maxAttempts . " attempts", "ADB.txt")
+    return false
+}
+
 ; Opens the SpeedMod menu and selects the given speed (1, 2 or 3).
 SetGameSpeedByMenu(speed) {
-    global session
-    if(session.get("setSpeed") > 1) {
-        FindImageAndClick("Common_SpeedModMenuButton", 18, 109, , 2000)
-        FindImageAndClick(GetSpeedModNeedle(speed), GetSpeedModClickX(speed), GetSpeedModClickY(speed))
-        Delay(1)
-        adbClick_wbb(51, 297)
-        Delay(1)
-        session.set("currentGameSpeed", speed)
+    global session, g_speedModMenuChanging
+    if (session.get("setSpeed") > 1) {
+        g_speedModMenuChanging := true
+        try {
+            FindImageAndClick("Common_SpeedModMenuButton", 18, 109, , 2000)
+            FindImageAndClick(GetSpeedModNeedle(speed), GetSpeedModClickX(speed), GetSpeedModClickY(speed))
+            Sleep, 300
+            CloseSpeedModMenu(5)
+            Sleep, 250
+            session.set("currentGameSpeed", speed)
+        } finally {
+            g_speedModMenuChanging := false
+        }
     }
 }
 
