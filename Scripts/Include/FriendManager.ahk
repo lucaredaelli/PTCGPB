@@ -772,11 +772,6 @@ RemoveFriends(allowStopExit := true) {
     session.set("friended", false)
     LogDebug("RemoveFriends cleanup state cleared | account=" . cleanupAccount . " | processed=" . friendsProcessed)
     CreateStatusMessage("Friends removed successfully!",,,, false)
-
-    if(allowStopExit && session.get("stopToggle")) {
-        CreateStatusMessage("Stopping...",,,, false)
-        ExitApp
-    }
 }
 
 interceptErrorCheck(actionType){

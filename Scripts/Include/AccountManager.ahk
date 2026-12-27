@@ -53,10 +53,8 @@ loadAccount(favoritePackName := "") {
     session.get("missionDoneList")["receivedGiftDone"] := 0
     session.set("forceReceiveGiftThisRun", 0)
 
-    if (session.get("stopToggle")) {
-        CreateStatusMessage("Stopping...",,,, false)
-        ExitApp
-    }
+    if (IsFunc("BotBase_CheckEndOfRunSignals"))
+        Func("BotBase_CheckEndOfRunSignals").Call()
 
     CreateStatusMessage("Loading account...",,,, false)
 

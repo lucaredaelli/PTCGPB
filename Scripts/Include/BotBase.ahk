@@ -41,6 +41,10 @@ InitializeHiddenConsole()
 ; Register message handler to receive "stop after run" signal from instance 1
 ; WM_USER (0x400) + 0x100 = custom message for stop after run
 OnMessage(0x500, "OnStopAfterRunMessage")
+OnMessage(0x501, "OnRemotePauseMessage")
+OnMessage(0x502, "OnRemoteReloadMessage")
+OnMessage(0x503, "OnRemoteStopNowMessage")
+OnMessage(0x504, "OnReloadAfterRunMessage")
 OnMessage(0x007E, "OnMonitorWake")
 OnExit("CleanupBeforeExit")
 
@@ -71,6 +75,7 @@ AccountMetadata_CloseTempForInstance(session.get("scriptName"))
 session.set("winTitle", StrReplace(A_ScriptName, ".ahk"))
 session.set("scriptIniFile", A_ScriptDir . "\" . session.get("scriptName") . ".ini")
 session.set("stopToggle", false)
+session.set("reloadToggle", false)
 session.set("friended", false)
 session.set("injectMethod", false)
 session.set("dateChange", false)
@@ -422,11 +427,8 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     CreateStatusMessage("No eligible accounts available for " . botConfig.get("deleteMethod") . ".`nWaiting 1 minute before checking again...", "NoEligibleAccount", 0, 0, false)
                     LogInfo("No eligible accounts available for " . botConfig.get("deleteMethod") . ". Waiting 1 minute...")
 
-                    ; Check stopToggle immediately, then wait 1 minute before checking again
-                    if (session.get("stopToggle")){
-                        CleanupBeforeExit()
-                        ExitApp
-                    }
+                    ; Check stop/reload signals immediately, then wait 1 minute before checking again
+                    BotBase_CheckEndOfRunSignals()
                     Sleep, 60000  ; 1 minute
                     continue  ; Go back to start of loop to check again
                 } else {
@@ -568,6 +570,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             session.set("rerolls", session.get("rerolls") + 1)
             IniWrite, % session.get("rerolls"), % session.get("scriptIniFile"), Metrics, rerolls
             LogInfo("Run finished | shop claim | account=" . session.get("accountFileName"))
+            BotBase_CheckEndOfRunSignals()
             continue
         }
         if(botConfig.get("deleteMethod") = "Battle Tutorial") {
@@ -604,6 +607,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             CreateStatusMessage(generateStatusText(), "AvgRuns", 0, 605, false, true)
             LogInfo("Run finished | battle tutorial | account=" . session.get("accountFileName"))
             SendMetadataToPTCGPB(session.get("packsThisRun"))
+            BotBase_CheckEndOfRunSignals()
             continue
         }
         if(botConfig.get("deleteMethod") = "Rename Account") {
@@ -615,6 +619,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     LogInfo("Marked non-renameable account as claimed: " . session.get("accountFileName"))
                     session.set("loadedAccount", false)
                 }
+                BotBase_CheckEndOfRunSignals()
                 continue
             }
 
@@ -634,6 +639,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                 LogInfo("Marked renamed account as claimed (reusable): " . session.get("accountFileName"))
                 session.set("loadedAccount", false)
             }
+            BotBase_CheckEndOfRunSignals()
             continue
         }
 
@@ -1039,6 +1045,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     MarkAccountAsUsed()
                 }
                 session.set("loadedAccount", false)
+                BotBase_CheckEndOfRunSignals()
                 continue
             }
         }
@@ -1059,10 +1066,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
             ; Reset loadedAccount so it will be loaded fresh next iteration
             session.set("loadedAccount", false)
-            if (willRunGifts && session.get("stopToggle")) {
-                CreateStatusMessage("Stopping...",,,, false)
-                ExitApp
-            }
+            BotBase_CheckEndOfRunSignals()
         } else if (!session.get("injectMethod")) {
             if ((!session.get("injectMethod") || !session.get("loadedAccount"))) {
                 ; Save account for Create Bots
@@ -1128,11 +1132,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
                 restartGameInstance("New Run", false)
             } else {
-                if (session.get("stopToggle")) {
-                    CreateStatusMessage("Stopping...",,,, false)
-                    CleanupBeforeExit()
-                    ExitApp
-                }
+                BotBase_CheckEndOfRunSignals()
                 restartGameInstance("New Run", false)
             }
         }
@@ -1572,11 +1572,7 @@ restartGameInstance(reason, RL := true) {
             SafeReload("Restart game: " . reason)
         }
 
-        if (session.get("stopToggle")) {
-            CreateStatusMessage("Stopping...",,,, false)
-            CleanupBeforeExit()
-            ExitApp
-        }
+        BotBase_CheckEndOfRunSignals()
     }
 }
 
@@ -1646,6 +1642,12 @@ ReloadScript:
     LogUserAction("Reload")
     CleanupBeforeExit()
     SafeReload("Toolbar reload")
+return
+
+RemoteStopNowScript:
+    LogUserAction("Remote stop immediately")
+    CleanupBeforeExit()
+    ExitApp
 return
 
 TestScript:

@@ -37,11 +37,63 @@ OnMonitorWake(wParam, lParam, msg, hwnd) {
 
 ; Message handler for "stop after run" signal from instance 1
 OnStopAfterRunMessage(wParam, lParam, msg, hwnd) {
-    global session
+    global session, g_scriptPaused
     LogInfo("Received stop-after-run signal from instance 1")
     session.set("stopToggle", true)
-    CreateStatusMessage("Stopping script at the end of the run...",,,, false)
+    prefix := (g_scriptPaused || A_IsPaused) ? "Paused - " : ""
+    CreateStatusMessage(prefix . "Stopping script at the end of the run...",,,, false)
     return 0
+}
+
+OnRemotePauseMessage(wParam, lParam, msg, hwnd) {
+    global g_scriptPaused
+    isPaused := (g_scriptPaused || A_IsPaused)
+    wantResume := (wParam = 2) || (wParam = 0 && isPaused)
+    wantPause := (wParam = 1) || (wParam = 0 && !isPaused)
+    if (wantResume && isPaused) {
+        LogInfo("Received remote resume signal")
+        Gosub, ResumeScript
+    } else if (wantPause && !isPaused) {
+        LogInfo("Received remote pause signal")
+        Gosub, PauseScript
+    }
+    return 0
+}
+
+OnRemoteReloadMessage(wParam, lParam, msg, hwnd) {
+    LogInfo("Received remote reload signal")
+    Gosub, ReloadScript
+    return 0
+}
+
+OnRemoteStopNowMessage(wParam, lParam, msg, hwnd) {
+    LogInfo("Received remote stop-now signal")
+    Gosub, RemoteStopNowScript
+    return 0
+}
+
+OnReloadAfterRunMessage(wParam, lParam, msg, hwnd) {
+    global session, g_scriptPaused
+    LogInfo("Received reload-after-run signal")
+    session.set("reloadToggle", true)
+    prefix := (g_scriptPaused || A_IsPaused) ? "Paused - " : ""
+    CreateStatusMessage(prefix . "Reloading script at the end of the run...",,,, false)
+    return 0
+}
+
+BotBase_CheckEndOfRunSignals() {
+    global session
+    if (session.get("stopToggle")) {
+        CreateStatusMessage("Stopping...",,,, false)
+        CleanupBeforeExit()
+        ExitApp
+    }
+    if (session.get("reloadToggle")) {
+        session.set("reloadToggle", false)
+        CreateStatusMessage("Reloading after run...",,,, false)
+        CleanupBeforeExit()
+        SafeReload("Reload after run")
+    }
 }
 
 ; Send "stop after run" message to all other script instances

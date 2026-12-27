@@ -36,6 +36,10 @@ global gpTestDropdownDestroying := false
 global g_HelpTT := {}, g_HelpTT_Last := "", g_HelpTT_Visible := 0
 OnMessage(0x200, "HelpTT_OnMouseMove")
 OnMessage(0x201, "HelpTT_OnLButtonDown")
+OnMessage(0x500, "OnMainRemoteStopAfterGPTestMessage")
+OnMessage(0x501, "OnMainRemotePauseMessage")
+OnMessage(0x502, "OnMainRemoteReloadMessage")
+OnMessage(0x503, "OnMainRemoteStopNowMessage")
 botConfig.loadSettingsToConfig("ALL")
 session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: freezes failsafe timers
 
@@ -807,6 +811,7 @@ StopMainAfterGPTest:
     } else {
         CreateStatusMessage("Will stop after current GP Test completes...",,,, false)
     }
+    UpdateGPTestButtonLabel()
 return
 
 StopMainGuiClose:
@@ -882,6 +887,69 @@ return
 ReloadScript:
     LogUserAction("Reload")
     SafeReload("Main toolbar reload")
+return
+
+OnMainRemotePauseMessage(wParam, lParam, msg, hwnd) {
+    global g_scriptPaused
+    isPaused := (g_scriptPaused || A_IsPaused)
+    wantResume := (wParam = 2) || (wParam = 0 && isPaused)
+    wantPause := (wParam = 1) || (wParam = 0 && !isPaused)
+    if (wantResume && isPaused) {
+        LogInfo("Received remote resume signal")
+        Gosub, ResumeScript
+    } else if (wantPause && !isPaused) {
+        LogInfo("Received remote pause signal")
+        Gosub, PauseScript
+    }
+    return 0
+}
+
+OnMainRemoteReloadMessage(wParam, lParam, msg, hwnd) {
+    LogInfo("Received remote reload signal")
+    Gosub, ReloadScript
+    return 0
+}
+
+OnMainRemoteStopNowMessage(wParam, lParam, msg, hwnd) {
+    LogInfo("Received remote stop-now signal")
+    Gosub, MainRemoteStopNowScript
+    return 0
+}
+
+MainRemoteStopNowScript:
+    LogUserAction("Remote stop immediately")
+    CreateStatusMessage("Stopping script...",,,, false)
+    ExitApp
+return
+
+OnMainRemoteStopAfterGPTestMessage(wParam, lParam, msg, hwnd) {
+    global g_scriptPaused, botConfig
+    LogInfo("Received remote stop-after-gp-test signal")
+    if (!botConfig.get("groupRerollEnabled")) {
+        Gosub, MainRemoteStopAfterGPTestScript
+        return 0
+    }
+    wasPaused := (g_scriptPaused || A_IsPaused)
+    if (wasPaused) {
+        g_scriptPaused := false
+        UpdateMainPauseButtonVisual()
+        session.set("StartSkipTime", A_TickCount) ;reset stuck timers
+        session.set("failSafe", A_TickCount)
+    }
+    Gosub, StopMainAfterGPTest
+    if (wasPaused)
+        Pause, Off
+    return 0
+}
+
+MainRemoteStopAfterGPTestScript:
+    if (botConfig.get("groupRerollEnabled")) {
+        Gosub, StopMainAfterGPTest
+    } else {
+        LogUserAction("Remote stop immediately (group reroll disabled)")
+        CreateStatusMessage("Stopping script...",,,, false)
+        ExitApp
+    }
 return
 
 TestScript:
