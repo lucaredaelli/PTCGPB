@@ -1,5 +1,4 @@
 !Accounts/*.ahk
-json/*
 Logs/*
 Screenshots/*
 Screenshots/Trades/**

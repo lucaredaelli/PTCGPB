@@ -2,7 +2,6 @@
 #Include %A_LineFile%\..\Config.ahk
 #Include %A_LineFile%\..\Session.ahk
 #Include %A_LineFile%\..\Data.ahk
-#Include %A_LineFile%\..\ExtraConfig.ahk
 #Include %A_LineFile%\..\Profiler.ahk
 #Include %A_LineFile%\..\Gdip_All.ahk
 #Include %A_LineFile%\..\Gdip_Imagesearch.ahk
