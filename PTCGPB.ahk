@@ -37,6 +37,7 @@ SendMode Input
 #Include GitManager.ahk
 #Include RapidOcrSetup.ahk
 #Include UiTheme.ahk
+#Include PreFlightChecks.ahk
 
 version = Arturos PTCGP Bot
 
@@ -2788,7 +2789,7 @@ ShowStartBotConfirmDialog() {
     valW := 346
 
     Gui, StartConfirm:Destroy
-    Gui, StartConfirm:New, +AlwaysOnTop +ToolWindow -MaximizeBox -MinimizeBox +Owner1 +LastFound, Confirm Bot Settings
+    Gui, StartConfirm:New, +AlwaysOnTop +ToolWindow -MaximizeBox -MinimizeBox +Owner1 +HwndconfirmHwnd, Confirm Bot Settings
     Gui, StartConfirm:Color, 0B0C0E, 15171B
     Gui, StartConfirm:Font, s9 Norm cWhite, Segoe UI
 
@@ -2839,6 +2840,31 @@ ShowStartBotConfirmDialog() {
         }
     }
 
+    pfChecks := PreFlight_RunChecks(botConfig)
+    if (pfChecks.Length() > 0) {
+        pfHasErr := false
+        for _, chk in pfChecks {
+            if (chk.level = "error")
+                pfHasErr := true
+        }
+        pfColor := pfHasErr ? "F85149" : "E5C07B"
+        y += 4
+        Ui_AddSectionHeader("StartConfirm", x0, y, innerW, "PRE-FLIGHT CHECKS", pfColor)
+        y += 18
+        for _, chk in pfChecks {
+            isErr := (chk.level = "error")
+            rowColor := isErr ? "F85149" : "E5C07B"
+            rowWeight := isErr ? "Bold" : "Norm"
+            rowPrefix := isErr ? Chr(0x2715) . " " : Chr(0x26A0) . " "
+            rowText := rowPrefix . chk.text
+            rowH := (StrLen(chk.text) > 58) ? 32 : 18
+            Gui, StartConfirm:Font, s8 %rowWeight% c%rowColor%, Segoe UI
+            Gui, StartConfirm:Add, Text, x%x0% y%y% w%innerW% h%rowH% +0x80 BackgroundTrans, %rowText%
+            y += rowH + 2
+        }
+        y += 6
+    }
+
     if (showXmlWarn) {
         Gui, StartConfirm:Add, Progress, x%x0% y%y% w%innerW% h1 Background22262E c22262E, 100
         y += 10
@@ -2884,7 +2910,6 @@ ShowStartBotConfirmDialog() {
     Gui, 1:+Disabled
     Ui_ApplyDarkTheme("StartConfirm")
     Gui, StartConfirm:Show, x%dx% y%dy% w%winW% h%winH%
-    confirmHwnd := WinExist()
     WinWaitClose, ahk_id %confirmHwnd%
     Gui, 1:-Disabled
     Gui, 1:Default
