@@ -1129,3 +1129,62 @@ ReceiveGiftExtended(ignoreRFlag := false) {
     receivedGiftOnly := true
     return true
 }
+
+IsWelcomeBackMissionsScreen() {
+    return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
+}
+
+TryRecoverWelcomeBackMissionsAfterPack(logContext, recoveryPack := "") {
+    global session
+
+    if (!IsWelcomeBackMissionsScreen())
+        return false
+
+    LogInfo(logContext . ": Welcome Back missions (List) - wait PreClaim, dismiss, claim, ESC", "ADB.txt")
+    CreateStatusMessage("Welcome Back missions`nWaiting PreClaim...",,,, false)
+
+    preClaimStart := A_TickCount
+    Loop {
+        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true))
+            break
+        if ((A_TickCount - preClaimStart) // 1000 >= 20) {
+            LogWarn(logContext . ": WelcomeBackPreClaim not found - continue to claim anyway", "ADB.txt")
+            break
+        }
+        Delay(0.5)
+    }
+
+    if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
+        LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
+        CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
+        adbClick_wbb(137, 389)
+        Delay(1)
+    }
+
+    CreateStatusMessage("Welcome Back missions`nClaiming...",,,, false)
+    session.set("failSafe", A_TickCount)
+    Loop {
+        Delay(2)
+        adbClick(174, 427)
+        adbClick(174, 427)
+        Delay(1)
+
+        if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, 0)) {
+            LogInfo(logContext . ": Welcome Back claim OK (GotAllMissions)", "ADB.txt")
+            break
+        }
+
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+        if (failSafeTime > 20) {
+            LogWarn(logContext . ": Welcome Back claim timeout without GotAllMissions", "ADB.txt")
+            break
+        }
+    }
+
+    LogInfo(logContext . ": Welcome Back claim done - ESC to 2nd pack", "ADB.txt")
+    CreateStatusMessage("Welcome Back claimed`nESC to pack...",,,, false)
+    Delay(1)
+    adbInputEvent("111")
+    Delay(1.5)
+    return true
+}

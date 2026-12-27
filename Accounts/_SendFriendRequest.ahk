@@ -51,7 +51,7 @@ global pToken := Gdip_Startup()
 #Include %A_ScriptDir%\..\Scripts\Include\ADB.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Coords.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Error.ahk
-#Include %A_ScriptDir%\..\Scripts\Include\Crinity_UnofficialPatch.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\BotEntryGate.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\DownloadUpdate.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\FriendManager.ahk
 

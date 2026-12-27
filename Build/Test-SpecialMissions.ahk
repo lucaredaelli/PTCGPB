@@ -1123,9 +1123,6 @@ GetPackFavoriteHomeX(p*) {
 GetPackFavoritePointsX(p*) {
     return 0
 }
-TryRecoverWelcomeBackMissionsAfterPack(p*) {
-    return false
-}
 SetBeginnerMissionsDone(p*) {
     return
 }

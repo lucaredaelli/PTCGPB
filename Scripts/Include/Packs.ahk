@@ -159,3 +159,37 @@ generatePackCoordinates(){
         session.get("packCoordinates")[obj["PackID"]] := coordObj
     }
 }
+
+getPackCoordXInHome() {
+    global botConfig, session
+
+    mapPackX := {"Left":60, "Middle":140, "Right":215}
+    packx := mapPackX["Middle"]
+
+    if (session.get("openPack") = "Latest") {
+        session.set("isSkipSelectExpansion", 1)
+        return packx
+    }
+
+    if (session.get("packFavoriteSet")) {
+        session.set("isSkipSelectExpansion", 1)
+        if (IsFunc("GetPackFavoriteHomeX"))
+            packx := GetPackFavoriteHomeX(session.get("openPack"))
+        return packx
+    }
+
+    if (botConfig.get("deleteMethod") = "Inject 13p+" || session.get("isReloadAfterAddFriends")) {
+        session.set("isSkipSelectExpansion", 1)
+        if (session.get("openPack") != session.get("mainScreenPackList")["Middle"])
+            session.set("isSkipSelectExpansion", 0)
+    } else if (botConfig.get("deleteMethod") = "Inject Wonderpick 96P+") {
+        for index, value in session.get("mainScreenPackList") {
+            if (value = session.get("openPack")) {
+                session.set("isSkipSelectExpansion", 1)
+                packx := mapPackX[index]
+                break
+            }
+        }
+    }
+    return packx
+}
