@@ -118,41 +118,48 @@ PackMethod_ConsumeStayOnPackScreen() {
 }
 
 ;-------------------------------------------------------------------------------
-; Friend request rate limit: max 10 requests per 60s window, window starts at first send
+; Friend request rate limit: max 10 requests in any rolling 62s sliding window
 ;-------------------------------------------------------------------------------
-global frWindowStart := 0
-global frWindowCount := 0
+global frSendTimestamps := []
+global frWindowMs := 62000
+global frWindowMax := 10
+
+FriendRequestRateLimit_Prune(nowTick) {
+    global frSendTimestamps, frWindowMs
+    if (!IsObject(frSendTimestamps))
+        frSendTimestamps := []
+    while (frSendTimestamps.Length() > 0 && (nowTick - frSendTimestamps[1]) >= frWindowMs)
+        frSendTimestamps.RemoveAt(1)
+}
 
 FriendRequestRateLimit_Gate() {
-    global frWindowStart, frWindowCount, session
+    global frSendTimestamps, frWindowMs, frWindowMax, session
 
     nowTick := TickNow()
-    if (frWindowStart && (nowTick - frWindowStart) >= 60000) {
-        frWindowStart := 0
-        frWindowCount := 0
-    }
-    if (frWindowCount < 10)
+    FriendRequestRateLimit_Prune(nowTick)
+    if (frSendTimestamps.Length() < frWindowMax)
         return
 
     Loop {
-        remaining := Ceil((60000 - (TickNow() - frWindowStart)) / 1000)
+        nowTick := TickNow()
+        FriendRequestRateLimit_Prune(nowTick)
+        if (frSendTimestamps.Length() < frWindowMax)
+            break
+        remaining := Ceil((frWindowMs - (nowTick - frSendTimestamps[1])) / 1000)
         if (remaining <= 0)
             break
         CreateStatusMessage("Friend request limit (10/60s)`nNext slot in " . remaining . "s")
         writeLastActivityEpoch(session.get("scriptName"), 4000)
-        Sleep, 1000
+        Sleep, 500
     }
-    frWindowStart := 0
-    frWindowCount := 0
     session.set("failSafe", A_TickCount)
 }
 
 FriendRequestRateLimit_Record() {
-    global frWindowStart, frWindowCount
-
-    if (!frWindowStart)
-        frWindowStart := TickNow()
-    frWindowCount += 1
+    global frSendTimestamps
+    nowTick := TickNow()
+    FriendRequestRateLimit_Prune(nowTick)
+    frSendTimestamps.Push(nowTick)
 }
 
 ;-------------------------------------------------------------------------------
@@ -515,7 +522,7 @@ AddFriends(renew := false, getFC := false) {
             MarkFriendCleanupPending("Friend accepted")
             break
         }
-        else if(FindOrLoseImage("Friend_CannotFriendRequest", 0, failSafeTime)) {
+        else if ((!renew || (A_TickCount - waitSendResult) >= 2000) && FindOrLoseImage("Friend_CannotFriendRequest", 0, failSafeTime)) {
             LogToFile("Skipping friend ID because cannot send friend request to this user | index=" . friendIDIdx)
             break
         }
