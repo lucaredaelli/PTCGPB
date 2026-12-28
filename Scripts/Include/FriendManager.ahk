@@ -932,11 +932,28 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
     if (IsFriendSearchInputReady())
         return false
 
+    if (FindOrLoseImage("Friend_SearchFriendButton", 0, , , true)
+        && !IsFriendSearchDialogOpen()) {
+        LogInfo("FriendAdd recovery: on Add Friend QR modal, opening Friend ID Search" . ctx)
+        adbClick_wbb(75, 440)
+        Delay(0.75)
+        return true
+    }
+
     if (FindOrLoseImage("Friend_AddButtonInFriendList", 0, , , true)
         && !IsFriendSearchDialogOpen()) {
         LogInfo("FriendAdd recovery: on friend list, opening search" . ctx)
         adbClick_wbb(240, 120)
-        Delay(1)
+        modalStart := A_TickCount
+        Loop {
+            if (FindOrLoseImage("Friend_SearchFriendButton", 0, , , true)
+                || IsFriendSearchDialogOpen()
+                || IsFriendSearchInputReady())
+                break
+            if ((A_TickCount - modalStart) >= 1500)
+                break
+            Sleep, 80
+        }
         return true
     }
 
@@ -956,6 +973,7 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
         openStart := A_TickCount
         Loop {
             if (FindOrLoseImage("Friend_AddButtonInFriendList", 0, , , true)
+                || FindOrLoseImage("Friend_SearchFriendButton", 0, , , true)
                 || IsFriendSearchInputReady()
                 || IsFriendSearchDialogOpen())
                 break
