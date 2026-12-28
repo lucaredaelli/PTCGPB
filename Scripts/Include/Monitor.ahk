@@ -56,6 +56,7 @@ Loop %Instances% {
 Loop {
     ; Loop through each instance, check if it's started, and start it if it's not
     launched := 0
+    stoppedCount := 0
 
     Loop %Instances% {
         ; Recalculate epoch each iteration so it stays fresh after restart sleeps
@@ -78,6 +79,8 @@ Loop {
         IniRead, uiState, %iniPath%, Metrics, uiState,
         uiState := Trim(uiState)
         if (uiState = "pausing" || uiState = "idle" || uiState = "stopped") {
+            if (uiState = "stopped")
+                stoppedCount++
             if (!wasPausedOrIdle.HasKey(instanceNum)) {
                 wasPausedOrIdle[instanceNum] := true
                 LogInfo("Monitor: instance " . instanceNum . " is " . uiState . "; skipping stuck watchdog", "Monitor.txt")
@@ -157,6 +160,11 @@ Loop {
                 LogError("Recovery " . instanceNum . ": FAILED; watchdog timestamp was not reset and recovery will be retried", "Monitor.txt")
             }
         }
+    }
+
+    if (Instances > 0 && stoppedCount >= Instances) {
+        LogInfo("Monitor: all instances stopped cleanly; exiting", "Monitor.txt")
+        ExitApp
     }
 
     intervalMs := backupIntervalMinutes * 60000

@@ -12,6 +12,7 @@ ToggleStop() {
         LogUserAction("Stop this instance", "saved preference=" . savedStopPreferenceSingle)
         ; Execute the saved preference directly without showing popup
         if (savedStopPreferenceSingle = "immediate") {
+            MarkInstanceStoppedInIni()
             CleanupBeforeExit()
             ExitApp
         } else if (savedStopPreferenceSingle = "wait_end") {

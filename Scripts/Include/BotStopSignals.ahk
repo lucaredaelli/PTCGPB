@@ -6,6 +6,14 @@ PersistStopAfterRunIfNeeded() {
         IniWrite, 1, % session.get("scriptIniFile"), UserSettings, stopAfterRunPending
 }
 
+MarkInstanceStoppedInIni(iniPath := "") {
+    global session
+    if (iniPath = "")
+        iniPath := session.get("scriptIniFile")
+    if (iniPath != "")
+        IniWrite, stopped, %iniPath%, Metrics, uiState
+}
+
 ; Kill all script instances immediately
 StopAllInstances() {
     global botConfig
@@ -13,7 +21,13 @@ StopAllInstances() {
     DetectHiddenWindows, On
     SetTitleMatchMode, 2  ; Match if title CONTAINS the string (needed for full paths)
 
-    ; Close Main.ahk first
+    ; Mark all instances as stopped so Monitor does not resurrect them
+    Loop, % botConfig.get("Instances") {
+        MarkInstanceStoppedInIni(A_ScriptDir . "\" . A_Index . ".ini")
+    }
+
+    ; Close Monitor.ahk and Main.ahk first
+    WinClose, Monitor.ahk ahk_class AutoHotkey
     WinClose, Main.ahk ahk_class AutoHotkey
 
     ; Close all numbered instances (2 through Instances, skip 1 which is us)

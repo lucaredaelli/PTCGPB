@@ -456,6 +456,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
                     ; Check stopToggle immediately, then wait 1 minute before checking again
                     if (session.get("stopToggle")){
+                        MarkInstanceStoppedInIni()
                         CleanupBeforeExit()
                         ExitApp
                     }
@@ -1097,6 +1098,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             session.set("loadedAccount", false)
             if (willRunGifts && session.get("stopToggle")) {
                 CreateStatusMessage("Stopping...",,,, false)
+                MarkInstanceStoppedInIni()
                 ExitApp
             }
         } else if (!session.get("injectMethod")) {
@@ -1166,6 +1168,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             } else {
                 if (session.get("stopToggle")) {
                     CreateStatusMessage("Stopping...",,,, false)
+                    MarkInstanceStoppedInIni()
                     CleanupBeforeExit()
                     ExitApp
                 }
@@ -1601,6 +1604,7 @@ restartGameInstance(reason, RL := true) {
 
         if (session.get("stopToggle")) {
             CreateStatusMessage("Stopping...",,,, false)
+            MarkInstanceStoppedInIni()
             CleanupBeforeExit()
             ExitApp
         }
@@ -1688,6 +1692,7 @@ StopImmediatelySingle:
         botConfig.saveConfigToSettings("Extra")
     }
     Gui, StopConfirm:Destroy
+    MarkInstanceStoppedInIni()
     CleanupBeforeExit()
     ExitApp
 return
