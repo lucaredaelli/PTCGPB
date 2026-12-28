@@ -943,11 +943,36 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
     if (IsFriendSearchDialogOpen())
         return false
 
-    if (IsFriendProfileDetailsOpen())
+    if (IsFriendProfileDetailsOpen()) {
         LogInfo("FriendAdd recovery: friend profile detected, pressing back" . ctx)
-    else
-        LogInfo("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
+        adbClick_wbb(143, 507)
+        Delay(0.75)
+        return true
+    }
 
+    if (IsSocialTabActiveOnHub()) {
+        LogInfo("FriendAdd recovery: on Social Hub, opening Friends list" . ctx)
+        adbClick_wbb(38, 470)
+        openStart := A_TickCount
+        Loop {
+            if (FindOrLoseImage("Friend_AddButtonInFriendList", 0, , , true)
+                || IsFriendSearchInputReady()
+                || IsFriendSearchDialogOpen())
+                break
+            if ((A_TickCount - openStart) >= 2500)
+                break
+            Sleep, 80
+        }
+        return true
+    }
+
+    if (FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, , , true)) {
+        LogDebug("FriendAdd recovery: waiting for Social Hub to finish loading" . ctx)
+        Sleep, 250
+        return true
+    }
+
+    LogInfo("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
     adbClick_wbb(143, 507)
     Delay(0.75)
     return true
@@ -966,7 +991,8 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
     ctx := (context != "") ? " | " . context : ""
 
     Loop {
-        if (RecoverWrongScreenBeforeFriendIDInput(context))
+        recoveredThisPass := RecoverWrongScreenBeforeFriendIDInput(context)
+        if (recoveredThisPass)
             wasRecovered := true
 
         if (IsFriendSearchInputReady()) {
@@ -982,7 +1008,7 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
                 adbClick_wbb(138, 265)
                 focusTime := A_TickCount
             }
-        } else if (!navTime || (A_TickCount - navTime) >= sleepTimeMs) {
+        } else if (!recoveredThisPass && (!navTime || (A_TickCount - navTime) >= sleepTimeMs)) {
             LogInfo("FriendAdd recovery: still off search dialog, pressing back again" . ctx)
             adbClick_wbb(143, 507)
             Delay(0.75)
