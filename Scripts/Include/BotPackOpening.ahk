@@ -579,21 +579,7 @@ PackOpening(tenPackOpening := false) {
         }
     }
 
-    SetGameSpeed(1)
-    session.set("failSafe", A_TickCount)
-    failSafeTime := 0
-    Loop {
-        adbSwipe_wbb(adbSwipeParams)
-        Sleep, 100
-        if (FindOrLoseImage("Pack_ReadyForOpenPack", 1, failSafeTime) && FindOrLoseImage("Pack_ReadyForOpenPack2", 1, failSafeTime)){
-            SetGameSpeed(3)
-            adbClick_wbb(51, 292)
-            break
-        }
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Waiting for Trace`n(" . failSafeTime . "/45 seconds)")
-        Delay(1)
-    }
+    SwipePackToOpen(true)
 
     resultNeedle := tenPackOpening ? "Gift_ResultAfterOpenPack" : "Pack_ResultAfterOpenPack"
     FindImageAndClick(resultNeedle, 252, 505, 5, 25) ;skip through cards until results opening screen
@@ -804,21 +790,7 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
         }
     }
 
-    SetGameSpeed(1)
-
-    session.set("failSafe", A_TickCount)
-    failSafeTime := 0
-    Loop {
-        adbSwipe_wbb(adbSwipeParams)
-        Sleep, 100
-        if (FindOrLoseImage("Pack_ReadyForOpenPack", 1, failSafeTime) && FindOrLoseImage("Pack_ReadyForOpenPack2", 1, failSafeTime)){
-            SetGameSpeed(3)
-            break
-        }
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Waiting for Trace`n(" . failSafeTime . "/45 seconds)")
-        Delay(1)
-    }
+    SwipePackToOpen(false)
 
     resultNeedle := tenPackOpening ? "Gift_ResultAfterOpenPack" : "Pack_ResultAfterOpenPack"
     FindImageAndClick(resultNeedle, 252, 505, 5, 25) ;skip through cards until results opening screen
@@ -1138,4 +1110,49 @@ ReceiveGiftExtended(ignoreRFlag := false) {
 
     receivedGiftOnly := true
     return true
+}
+
+; Swipes across the pack rip line until the Trace screen clears.
+; After 4 failed attempts, re-asserts 1x speed (in case SpeedMod missed Ctrl+1)
+; and alternates a slower direct ADB input swipe along the trace line (y=558)
+; so an IPC touch glitch or 3x-speed timing miss recovers automatically.
+SwipePackToOpen(postRipClick := false) {
+    global session, adbSwipeParams
+
+    SetGameSpeed(1)
+    session.set("failSafe", A_TickCount)
+    failSafeTime := 0
+    attempt := 0
+    fallbackX1 := 67
+    fallbackX2 := 521
+    fallbackY := 558
+    if (RegExMatch(Trim(adbSwipeParams), "^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", sm)) {
+        fallbackX1 := sm1 + 0
+        fallbackX2 := sm3 + 0
+        fallbackY := (sm2 + 0) - 7
+    }
+    Loop {
+        attempt++
+        if (attempt >= 5 && Mod(attempt - 5, 3) = 0) {
+            LogWarn("[" . A_ScriptName . "] Pack rip still on Trace after " . (attempt - 1) . " swipes; re-asserting 1x speed and trying ADB fallback swipe", "ADB.txt")
+            SetGameSpeed(1)
+            Sleep, 150
+            adbWriteRaw("input swipe " . fallbackX1 . " " . fallbackY . " " . fallbackX2 . " " . fallbackY . " 380")
+            if (IsFunc("ImageFrameCache_Invalidate"))
+                Func("ImageFrameCache_Invalidate").Call()
+            waitadb()
+        } else {
+            adbSwipe_wbb(adbSwipeParams)
+        }
+        Sleep, 100
+        if (FindOrLoseImage("Pack_ReadyForOpenPack", 1, failSafeTime) && FindOrLoseImage("Pack_ReadyForOpenPack2", 1, failSafeTime)) {
+            SetGameSpeed(3)
+            if (postRipClick)
+                adbClick_wbb(51, 292)
+            break
+        }
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+        CreateStatusMessage("Waiting for Trace`n(" . failSafeTime . "/45 seconds)")
+        Delay(1)
+    }
 }
