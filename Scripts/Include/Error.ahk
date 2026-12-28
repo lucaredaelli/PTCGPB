@@ -17,11 +17,14 @@ errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData"
 errorFuncList["Common_PopupXButtonInMain"] := Func("procError_NewsPopup")
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
-    global needlesDict, errorImageList, errorFuncList, interceptProc, g_speedModMenuChanging
-    static lastCheckTick := 0, lastSpeedModCheck := 0
+    global needlesDict, errorImageList, errorFuncList, interceptProc
+    static lastCheckTick := 0
 
-    if (interceptProc)
+    now64 := DllCall("kernel32\GetTickCount64", "Int64")
+    if (interceptProc) {
+        Error_CheckSpeedModStuckOpen(now64)
         return
+    }
 
     now := A_TickCount
     if (lastCheckTick && (now - lastCheckTick) < 500)
@@ -47,15 +50,24 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         }
     }
 
-    now64 := DllCall("kernel32\GetTickCount64", "Int64")
-    if (!matched && !g_speedModMenuChanging && (now64 - lastSpeedModCheck) >= 2000) {
-        lastSpeedModCheck := now64
-        if ((isOpenFn := Func("IsSpeedModMenuOpen")) && (closeFn := Func("CloseSpeedModMenu")) && isOpenFn.Call()) {
-            LogWarn("SpeedMod menu detected stuck open - closing", "ADB.txt")
-            closeFn.Call(5)
-        }
-    }
+    if (!matched)
+        Error_CheckSpeedModStuckOpen(now64)
 
+}
+
+Error_CheckSpeedModStuckOpen(now64) {
+    global g_speedModMenuChanging
+    static lastSpeedModCheck := 0
+
+    if (g_speedModMenuChanging || (lastSpeedModCheck && (now64 - lastSpeedModCheck) < 2000))
+        return false
+    lastSpeedModCheck := now64
+    if ((isOpenFn := Func("IsSpeedModMenuOpen")) && (closeFn := Func("CloseSpeedModMenu")) && isOpenFn.Call()) {
+        LogWarn("SpeedMod menu detected stuck open - closing", "ADB.txt")
+        closeFn.Call(5)
+        return true
+    }
+    return false
 }
 
 procError_Common(){
