@@ -478,7 +478,7 @@ waitUntilActivatePTCGPApp(){
     startTick := DllCall("kernel32\GetTickCount64", "Int64")
     session.set("baseTime", A_TickCount)
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
-    focusCmd := "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'"
+    focusCmd := "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'"
     ADB_LogTrace("waitUntilActivatePTCGPApp started")
     Loop, {
         liveShellFn := Func("ADB_HasLiveShell")
@@ -807,9 +807,7 @@ isPTCGPAppInFocus() {
     global session
 
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'")
-    if (result = "")
-        result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
+    result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
     return InStr(result, "jp.pokemon.pokemontcgp")
 }
