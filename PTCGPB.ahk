@@ -63,8 +63,20 @@ global session := new Session()
 global isController := true
 global dict := ""
 global g_botStarted := false
+global g_trayHeartbeatMode := false
+global g_hbOfflineSent := false
 
-PTCGPB_ResetCockpitLaunchMarker()
+for _, argVal in A_Args {
+    if (argVal = "--tray-heartbeat")
+        g_trayHeartbeatMode := true
+}
+
+if (g_trayHeartbeatMode) {
+    g_botStarted := true
+    PTCGPB_SetCockpitLaunchMarker(1)
+} else {
+    PTCGPB_ResetCockpitLaunchMarker()
+}
 PTCGPB_RebuildTrayMenu()
 
 lastPackID := parsePackData()
@@ -90,6 +102,11 @@ global g_mainsPref := botConfig.get("Mains")
 if (g_mainsPref = "" || (g_mainsPref + 0) <= 0)
     g_mainsPref := 1
 global g_prevDeleteMethod := Trim(botConfig.get("deleteMethod"))
+
+if (g_trayHeartbeatMode) {
+    PTCGPB_StartTrayHeartbeatOnly()
+    ExitApp
+}
 
 ; Swipe-speed focus tooltip replaced by the generic hover help system (HelpTT_Init).
 
@@ -3947,33 +3964,164 @@ StartBot() {
     SelectedMonitorIndex := RegExReplace(botConfig.get("SelectedMonitorIndex"), ":.*$")
     SysGet, Monitor, Monitor, %SelectedMonitorIndex%
     rerollTime := A_TickCount
+    g_hbOfflineSent := false
+    PTCGPB_BuildHeartbeatContext()
+    PTCGPB_RunHeartbeatLoop()
+}
 
+PTCGPB_InitDictionaryFromConfig() {
+    global botConfig, dict, dictionaryData
+    langMap := { "English": "en", "中文": "cn", "日本語": "jp", "Deutsch": "de" }
+    botLang := botConfig.get("BotLanguage")
+    langCode := langMap.HasKey(botLang) ? langMap[botLang] : "en"
+    if (IsObject(dictionaryData) && dictionaryData.HasKey(langCode)) {
+        dict := dictionaryData[langCode]
+        return true
+    }
+    if (IsObject(dictionaryData) && dictionaryData.HasKey("en")) {
+        dict := dictionaryData["en"]
+        return true
+    }
+    return false
+}
+
+PTCGPB_BuildHeartbeatContext() {
+    global botConfig, dict, typeMsg, selectMsg
     typeMsg := "\nType: " . botConfig.get("deleteMethod")
-    injectMethod := false
-    if(InStr(botConfig.get("deleteMethod"), "Inject"))
-        injectMethod := true
-    if(botConfig.get("packMethod") && botConfig.get("deleteMethod") == "Inject Wonderpick 96P+")
+    if (botConfig.get("packMethod") && botConfig.get("deleteMethod") == "Inject Wonderpick 96P+")
         typeMsg .= " (1P Method)"
 
     Selected := []
     selectMsg := "\nOpening: "
-
     For idx, value in botConfig.packSettings {
-        if(value)
+        if (value)
             Selected.Push(idx)
     }
-
     for index, value in Selected {
         if (value) {
             if (index > 1)
                 selectMsg .= ", "
-            selectMsg .= dict["Txt_" . value]
+            selectMsg .= IsObject(dict) ? dict["Txt_" . value] : value
         }
     }
+}
+
+PTCGPB_GetHeartbeatIniPath() {
+    fn := Func("FriendLists_RuntimeDir")
+    if (IsObject(fn))
+        return fn.Call() . "\HeartBeat.ini"
+    return A_ScriptDir . "\HeartBeat.ini"
+}
+
+PTCGPB_ClearHeartbeatFlags() {
+    global botConfig
+    hbPath := PTCGPB_GetHeartbeatIniPath()
+    if (!FileExist(hbPath))
+        return
+    Loop % botConfig.get("Instances") {
+        IniWrite, 0, %hbPath%, HeartBeat, Instance%A_Index%
+    }
+    IniWrite, 0, %hbPath%, HeartBeat, Main
+}
+
+PTCGPB_IsScriptWindowAlive(titleSuffix) {
+    prevDHW := A_DetectHiddenWindows
+    prevTMM := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    found := WinExist(titleSuffix . " ahk_class AutoHotkey") ? true : false
+    SetTitleMatchMode, %prevTMM%
+    DetectHiddenWindows, %prevDHW%
+    return found
+}
+
+PTCGPB_HasAnyBotScriptAlive() {
+    global botConfig
+    instances := botConfig.get("Instances") + 0
+    Loop, %instances% {
+        if (PTCGPB_IsScriptWindowAlive("\Scripts\" . A_Index . ".ahk - AutoHotkey"))
+            return true
+    }
+    if (PTCGPB_IsScriptWindowAlive("\Scripts\Main.ahk - AutoHotkey"))
+        return true
+    mains := botConfig.get("Mains") + 0
+    if (mains > 1) {
+        Loop, % (mains - 1) {
+            if (PTCGPB_IsScriptWindowAlive("\Scripts\Main" . (A_Index + 1) . ".ahk - AutoHotkey"))
+                return true
+        }
+    }
+    return false
+}
+
+PTCGPB_AreAllScriptsStopped() {
+    global botConfig
+    if (PTCGPB_HasAnyBotScriptAlive())
+        return false
+    Sleep, 3000
+    if (PTCGPB_HasAnyBotScriptAlive())
+        return false
+    if (PTCGPB_IsScriptWindowAlive("\Scripts\Include\Monitor.ahk - AutoHotkey")) {
+        instances := botConfig.get("Instances") + 0
+        Loop, %instances% {
+            iniPath := A_ScriptDir . "\Scripts\" . A_Index . ".ini"
+            IniRead, uiState, %iniPath%, Metrics, uiState, %A_Space%
+            if (Trim(uiState) != "stopped")
+                return false
+        }
+    }
+    return true
+}
+
+PTCGPB_StartTrayHeartbeatOnly() {
+    global localVersion, AccountMetadata_SnapshotIntervalHours, rerollTime, g_hbOfflineSent
+    PTCGPB_InitDictionaryFromConfig()
+    PTCGPB_BuildHeartbeatContext()
+    rerollTime := A_TickCount
+    g_hbOfflineSent := false
+    if (AccountMetadata_SnapshotIntervalHours > 0)
+        SetTimer, AccountMetadata_PeriodicSnapshot, % (AccountMetadata_SnapshotIntervalHours * 3600000)
+    LogInfo("PTCGPB started in tray heartbeat mode | version=" . localVersion . " | dir=" . A_ScriptDir)
+    PTCGPB_RunHeartbeatLoop()
+}
+
+PTCGPB_RunHeartbeatLoop() {
+    global botConfig, botMetadata, ProcessedIDs, rerollTime, typeMsg, selectMsg, dict, g_hbOfflineSent
+
+    hbIter := 0
+    hbSuspended := false
 
     Loop {
-        Sleep, 30000
+        if (hbSuspended) {
+            Sleep, 5000
+            if (PTCGPB_HasAnyBotScriptAlive()) {
+                botConfig.loadSettingsToConfig("ALL")
+                PTCGPB_InitDictionaryFromConfig()
+                PTCGPB_BuildHeartbeatContext()
+                rerollTime := A_TickCount
+                botMetadata := {}
+                ProcessedIDs := {}
+                hbSuspended := false
+                g_hbOfflineSent := false
+                hbIter := 0
+                LogInfo("PTCGPB heartbeat resumed: active bot script detected")
+            }
+            continue
+        }
 
+        Sleep, 30000
+        if (PTCGPB_AreAllScriptsStopped()) {
+            if (!g_hbOfflineSent) {
+                SendAllInstancesOfflineStatus()
+                g_hbOfflineSent := true
+            }
+            PTCGPB_ClearHeartbeatFlags()
+            hbSuspended := true
+            LogInfo("PTCGPB heartbeat suspended: all bot scripts stopped")
+            continue
+        }
+
+        hbIter++
         total := getTotalOpenPacks()
         totalSeconds := Round((A_TickCount - rerollTime) / 1000)
         mminutes := Floor(totalSeconds / 60)
@@ -3982,38 +4130,38 @@ StartBot() {
         avgPacks := (mminutes > 0) ? Round(total / mminutes, 2) : 0
         packStatus .= " | Avg: " . avgPacks . " packs/min"
 
-        if(botConfig.get("heartBeat")) {
-            heartbeatIterations := botConfig.get("heartBeatDelay") * 2
+        if (botConfig.get("heartBeat")) {
+            heartbeatIterations := Max(1, (botConfig.get("heartBeatDelay") + 0) * 2)
 
-            if (A_Index = 1 || Mod(A_Index, heartbeatIterations) = 0) {
+            if (hbIter = 1 || Mod(hbIter, heartbeatIterations) = 0) {
                 onlineAHK := ""
                 offlineAHK := ""
                 Online := []
 
-                heartbeatIni := A_ScriptDir . "\HeartBeat.ini"
+                hbPath := PTCGPB_GetHeartbeatIniPath()
                 Loop % botConfig.get("Instances") {
-                    IniRead, value, %heartbeatIni%, HeartBeat, Instance%A_Index%
-                    if(value)
+                    IniRead, value, %hbPath%, HeartBeat, Instance%A_Index%, 0
+                    if (value)
                         Online.Push(1)
                     else
                         Online.Push(0)
-                    IniWrite, 0, %heartbeatIni%, HeartBeat, Instance%A_Index%
+                    IniWrite, 0, %hbPath%, HeartBeat, Instance%A_Index%
                 }
 
                 for index, value in Online {
-                    if(index = Online.MaxIndex())
+                    if (index = Online.MaxIndex())
                         commaSeparate := ""
                     else
                         commaSeparate := ", "
-                    if(value)
+                    if (value)
                         onlineAHK .= A_Index . commaSeparate
                     else
                         offlineAHK .= A_Index . commaSeparate
                 }
 
-                if(botConfig.get("runMain")) {
-                    IniRead, value, %heartbeatIni%, HeartBeat, Main
-                    if(value) {
+                if (botConfig.get("runMain")) {
+                    IniRead, value, %hbPath%, HeartBeat, Main, 0
+                    if (value) {
                         if (onlineAHK)
                             onlineAHK := "Main, " . onlineAHK
                         else
@@ -4025,14 +4173,14 @@ StartBot() {
                         else
                             offlineAHK := "Main"
                     }
-                    IniWrite, 0, %heartbeatIni%, HeartBeat, Main
+                    IniWrite, 0, %hbPath%, HeartBeat, Main
                 }
 
-                if(offlineAHK = "")
+                if (offlineAHK = "")
                     offlineAHK := "Offline: none"
                 else
                     offlineAHK := "Offline: " . RTrim(offlineAHK, ", ")
-                if(onlineAHK = "")
+                if (onlineAHK = "")
                     onlineAHK := "Online: none"
                 else
                     onlineAHK := "Online: " . RTrim(onlineAHK, ", ")
@@ -4044,10 +4192,10 @@ StartBot() {
                 discMessage .= selectMsg
 
                 heartBeatWebhookURL := GetActiveHeartbeatWebhookURL()
-                if((botConfig.get("groupRerollEnabled") || (!botConfig.get("groupRerollEnabled") && botConfig.get("heartBeatOwnerWebHookURL") = "")) && heartBeatWebhookURL)
+                if ((botConfig.get("groupRerollEnabled") || (!botConfig.get("groupRerollEnabled") && botConfig.get("heartBeatOwnerWebHookURL") = "")) && heartBeatWebhookURL)
                     LogToDiscord(discMessage,, false,,, heartBeatWebhookURL,, false)
 
-                if(botConfig.get("heartBeatOwnerWebHookURL")){
+                if (botConfig.get("heartBeatOwnerWebHookURL")) {
                     FormatTime, currentTime, , yyyy-MM-dd HH:mm:ss
                     messageHeader := "\n\n[Instance status - " . currentTime . " (Elapsed time: " . mminutes . "m)]"
 
@@ -4072,7 +4220,7 @@ StartBot() {
                         instanceStatusMessage .= "\n" . inPackStatus
                     }
                     discMessage .= messageHeader
-                    if(instanceStatusMessage = "")
+                    if (instanceStatusMessage = "")
                         discMessage .= "\n(No data has arrived from the instance.)"
                     else
                         discMessage .= instanceStatusMessage
@@ -4083,7 +4231,7 @@ StartBot() {
                 }
 
                 if (botConfig.get("debugMode")) {
-                    FileAppend, % A_Now . " - Heartbeat sent at iteration " . A_Index . "`n", %A_ScriptDir%\heartbeat_log.txt
+                    FileAppend, % A_Now . " - Heartbeat sent at iteration " . hbIter . "`n", %A_ScriptDir%\heartbeat_log.txt
                 }
             }
         }
@@ -4091,7 +4239,10 @@ StartBot() {
 }
 
 SendAllInstancesOfflineStatus() {
-    global localVersion, repoUser, typeMsg, selectMsg, rerollTime
+    global botConfig, localVersion, repoUser, typeMsg, selectMsg, rerollTime
+
+    if (!botConfig.get("heartBeat"))
+        return
 
     offlineInstances := ""
     if (botConfig.get("runMain")) {
@@ -4127,8 +4278,11 @@ SendAllInstancesOfflineStatus() {
     discMessage .= "\n\n All instances marked as OFFLINE"
 
     heartBeatWebhookURL := GetActiveHeartbeatWebhookURL()
-    if (heartBeatWebhookURL)
+    if ((botConfig.get("groupRerollEnabled") || (!botConfig.get("groupRerollEnabled") && botConfig.get("heartBeatOwnerWebHookURL") = "")) && heartBeatWebhookURL)
         LogToDiscord(discMessage,, false,,, heartBeatWebhookURL,, false)
+
+    if (botConfig.get("heartBeatOwnerWebHookURL"))
+        LogToDiscord(discMessage,, false,,, botConfig.get("heartBeatOwnerWebHookURL"),, false)
 }
 
 ReceiveData(wParam, lParam) {
@@ -4902,7 +5056,12 @@ AccountMetadata_PeriodicSnapshot:
 return
 
 ~+F7::
-    SendAllInstancesOfflineStatus()
+    if (g_botStarted && !g_hbOfflineSent) {
+        SendAllInstancesOfflineStatus()
+        g_hbOfflineSent := true
+    }
+    if (g_botStarted)
+        PTCGPB_ClearHeartbeatFlags()
     ExitApp
 return
 

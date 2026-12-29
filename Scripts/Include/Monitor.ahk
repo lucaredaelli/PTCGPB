@@ -47,6 +47,9 @@ EnvSub, nowEpoch, 1970, seconds
 Loop %Instances% {
     instanceNum := Format("{:u}", A_Index)
     iniPath := GetScriptIniPathByName(instanceNum)
+    IniRead, existingUiState, %iniPath%, Metrics, uiState, %A_Space%
+    if (Trim(existingUiState) = "stopped" && !MonitorIsAhkScriptAlive(instanceNum))
+        continue
     emptyVal := ""
     IniWrite, %nowEpoch%, %iniPath%, Metrics, LastEndEpoch
     IniWrite, 0, %iniPath%, Metrics, LastActivityEpoch
@@ -499,6 +502,17 @@ GetProcessMemory(hProcess) {
         return bytes / 1024
     }
     return 0
+}
+
+MonitorIsAhkScriptAlive(instanceNum) {
+    prevDHW := A_DetectHiddenWindows
+    prevTMM := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    found := WinExist("\Scripts\" . instanceNum . ".ahk - AutoHotkey ahk_class AutoHotkey") ? true : false
+    SetTitleMatchMode, %prevTMM%
+    DetectHiddenWindows, %prevDHW%
+    return found
 }
 
 ~+F7::ExitApp
