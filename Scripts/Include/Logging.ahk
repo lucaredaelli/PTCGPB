@@ -30,6 +30,8 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
     global session, isController
 
     static hwnds := {}
+    static guiHwnds := {}
+    static ownerHwnds := {}
     static dotHwnds := {}
     static resetStatusFunc := Func("ResetStatusMessage")
     static timerReposition
@@ -68,6 +70,9 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
         borderHex := "272B35"
     }
 
+    origX := X
+    origY := Y
+
     try {
         GuiName := baseGuiName . session.get("scriptName")
 
@@ -80,7 +85,9 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             if (!Y)
                 Y := 0
 
-            Gui, %GuiName%:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale
+            Gui, %GuiName%:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +HwndhGui
+            guiHwnds[GuiName] := hGui
+            ownerHwnds[GuiName] := 0
             Gui, %GuiName%:Margin, 0, 0
             Gui, %GuiName%:Color, %bgHex%
 
@@ -113,9 +120,8 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             hwnds[GuiName] := hCtrl
             OwnerWND := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
             if (OwnerWND && Width > 0) {
-                Gui, %GuiName%:+Owner%OwnerWND% +LastFound
-                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1 ; HWND_BOTTOM
-                    , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13) ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
+                Gui, %GuiName%:+Owner%OwnerWND%
+                ownerHwnds[GuiName] := OwnerWND
                 Gui, %GuiName%:Show, NoActivate x%X% y%Y% w%guiWidth% h%guiheight%
             }
             SetTimer, % timerReposition, 2000
@@ -135,20 +141,26 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             GuiControl, %GuiName%:Font, % dotHwnds[GuiName]
         }
         OwnerWND := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
-        if (OwnerWND) {
-            WinGetPos, oX, oY, oW, oH, ahk_id %OwnerWND%
-            if (oW > 0) {
-                showX := oX + 4
-                showY := oY + ((baseGuiName = "AvgRuns" || baseGuiName = "AutoGPTest") ? 615 : 559)
-                Gui, %GuiName%:+Owner%OwnerWND% +LastFound
-                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1 ; HWND_BOTTOM
-                    , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
-                Gui, %GuiName%:Show, NoActivate x%showX% y%showY% w%guiWidth% h%guiheight%
-            } else {
+        gHwnd := guiHwnds[GuiName]
+        isVis := (gHwnd ? DllCall("IsWindowVisible", "Ptr", gHwnd) : 0)
+        if (!OwnerWND) {
+            if (isVis)
                 Gui, %GuiName%:Hide
-            }
+            ownerHwnds[GuiName] := 0
         } else {
-            Gui, %GuiName%:Hide
+            WinGetPos, oX, oY, oW, oH, ahk_id %OwnerWND%
+            if (oW <= 0) {
+                if (isVis)
+                    Gui, %GuiName%:Hide
+            } else if (ownerHwnds[GuiName] != OwnerWND || !isVis) {
+                showX := oX + origX + 4
+                showY := oY + origY - 6
+                if (ownerHwnds[GuiName] != OwnerWND) {
+                    Gui, %GuiName%:+Owner%OwnerWND%
+                    ownerHwnds[GuiName] := OwnerWND
+                }
+                Gui, %GuiName%:Show, NoActivate x%showX% y%showY% w%guiWidth% h%guiheight%
+            }
         }
 
         if (baseGuiName = "StatusMessage") {
@@ -200,6 +212,7 @@ Cockpit_WriteLiveMetrics(message, guiName := "") {
 
 SetReposition(){
     global session
+    static lastOwnerHwnd := 0
 
     scriptName := session.get("scriptName")
     winTitle := IsObject(session) ? session.get("winTitle") : ""
@@ -218,15 +231,18 @@ SetReposition(){
             if (WinExist())
                 Gui, %tbName%:Hide
         }
+        lastOwnerHwnd := 0
         return
     }
 
     WinGetPos, xpos, ypos, Width, Height, ahk_id %instanceHwnd%
     if (Width <= 0)
         return
+    ownerChanged := (lastOwnerHwnd != instanceHwnd)
     baseX := xpos + 4
     statusY := ypos + 559
     metricsY := ypos + 615
+    tbY := ypos + 529
 
     GuiName := "StatusMessage" . scriptName
     Gui, %GuiName%:+LastFoundExist
@@ -234,10 +250,13 @@ SetReposition(){
     if (CurrentHwnd) {
         WinGetPos, CurX, CurY,,, ahk_id %CurrentHwnd%
         isVis := DllCall("IsWindowVisible", "Ptr", CurrentHwnd)
-        if (!isVis || CurX != baseX || CurY != statusY) {
-            Gui, %GuiName%:+Owner%instanceHwnd% +LastFound
-            DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+        if (ownerChanged)
+            Gui, %GuiName%:+Owner%instanceHwnd%
+        if (!isVis) {
             Gui, %GuiName%:Show, NoActivate x%baseX% y%statusY%
+        } else if (CurX != baseX || CurY != statusY) {
+            DllCall("SetWindowPos", "Ptr", CurrentHwnd, "Ptr", 0
+                , "Int", baseX, "Int", statusY, "Int", 0, "Int", 0, "UInt", 0x0015) ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
         }
     }
 
@@ -247,13 +266,28 @@ SetReposition(){
         if (subHwnd) {
             WinGetPos, sCurX, sCurY,,, ahk_id %subHwnd%
             isVis := DllCall("IsWindowVisible", "Ptr", subHwnd)
-            if (!isVis || sCurX != baseX || sCurY != metricsY) {
-                Gui, %subName%:+Owner%instanceHwnd% +LastFound
-                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+            if (ownerChanged)
+                Gui, %subName%:+Owner%instanceHwnd%
+            if (!isVis) {
                 Gui, %subName%:Show, NoActivate x%baseX% y%metricsY%
+            } else if (sCurX != baseX || sCurY != metricsY) {
+                DllCall("SetWindowPos", "Ptr", subHwnd, "Ptr", 0
+                    , "Int", baseX, "Int", metricsY, "Int", 0, "Int", 0, "UInt", 0x0015) ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
             }
         }
     }
+
+    if (ownerChanged) {
+        for _, tbName in ["1", "ToolBar"] {
+            Gui, %tbName%:+LastFoundExist
+            tbHwnd := WinExist()
+            if (tbHwnd && !DllCall("IsWindowVisible", "Ptr", tbHwnd)) {
+                Gui, %tbName%:+Owner%instanceHwnd%
+                Gui, %tbName%:Show, NoActivate x%baseX% y%tbY%
+            }
+        }
+    }
+    lastOwnerHwnd := instanceHwnd
 }
 
 ;Modified from https://stackoverflow.com/a/49354127
