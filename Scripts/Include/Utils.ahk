@@ -650,11 +650,16 @@ getMumuInstanceNum(scriptName, mumuFolder) {
 ;-------------------------------------------------------------------------------
 ; Run_ - Run as non-administrator (required for MuMu)
 ;-------------------------------------------------------------------------------
-Run_(target, args:="", workdir:="") {
-    try
-        ShellRun(target, args, workdir)
-    catch e
-        Run % args="" ? target : target " " args, % workdir
+Run_(target, args:="", workdir:="", showCmd:="") {
+    try {
+        if (showCmd != "")
+            ShellRun(target, args, workdir, "", showCmd)
+        else
+            ShellRun(target, args, workdir)
+    } catch e {
+        runOpts := (showCmd = 0) ? "Hide UseErrorLevel" : "UseErrorLevel"
+        Run % args="" ? target : target " " args, % workdir, %runOpts%
+    }
 }
 
 ;-------------------------------------------------------------------------------
@@ -918,7 +923,7 @@ launchInstance(instanceNum := "")
             mumuExe := mumuFolder . "\shell\MuMuPlayer.exe"
             if !FileExist(mumuExe)
                 mumuExe := mumuFolder . "\nx_main\MuMuNxMain.exe"
-            Run_(mumuExe, "-v " . mumuNum)
+            Run_(mumuExe, "-v " . mumuNum, "", 4) ; SW_SHOWNOACTIVATE
         }
     }
 }

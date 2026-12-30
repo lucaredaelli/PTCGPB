@@ -272,6 +272,13 @@ RecoverMonitoredInstance(instanceNum, scriptName) {
         return false
     }
 
+    newMumuHwnd := WinExist(instanceNum . " ahk_class Qt5156QWindowIcon")
+    if (newMumuHwnd) {
+        DllCall("SetWindowPos", "Ptr", newMumuHwnd, "Ptr", 1 ; HWND_BOTTOM
+            , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13) ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+    }
+    RestoreMuMuCoverWindow(GetStoredMuMuCoverWindow(instanceNum), instanceNum)
+
     remainingLaunchDelayMs := configuredLaunchDelayMs - (A_TickCount - launchStartTick)
     if (remainingLaunchDelayMs > 0) {
         LogInfo("Recovery " . instanceNum . ": MuMu window is responsive; waiting "
@@ -284,7 +291,7 @@ RecoverMonitoredInstance(instanceNum, scriptName) {
     }
 
     scriptPath := A_ScriptDir "\.." "\" scriptName
-    Run, "%A_AhkPath%" /restart "%scriptPath%",, UseErrorLevel, newAhkPid
+    Run, "%A_AhkPath%" /restart "%scriptPath%",, Hide UseErrorLevel, newAhkPid
     if (ErrorLevel) {
         LogError("Recovery " . instanceNum . ": failed to launch " . scriptName . "; ErrorLevel=" . ErrorLevel, "Monitor.txt")
         return false

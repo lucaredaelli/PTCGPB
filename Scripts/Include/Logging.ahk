@@ -112,7 +112,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
 
             hwnds[GuiName] := hCtrl
             OwnerWND := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
-            if (OwnerWND) {
+            if (OwnerWND && Width > 0) {
                 Gui, %GuiName%:+Owner%OwnerWND% +LastFound
                 DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1 ; HWND_BOTTOM
                     , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13) ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
@@ -134,7 +134,22 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             Gui, %GuiName%:Font, s10 Norm c%dotCol%, Segoe UI
             GuiControl, %GuiName%:Font, % dotHwnds[GuiName]
         }
-        Gui, %GuiName%:Show, NoActivate w%guiWidth% h%guiheight%
+        OwnerWND := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
+        if (OwnerWND) {
+            WinGetPos, oX, oY, oW, oH, ahk_id %OwnerWND%
+            if (oW > 0) {
+                showX := oX + 4
+                showY := oY + ((baseGuiName = "AvgRuns" || baseGuiName = "AutoGPTest") ? 615 : 559)
+                Gui, %GuiName%:+Owner%OwnerWND% +LastFound
+                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1 ; HWND_BOTTOM
+                    , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+                Gui, %GuiName%:Show, NoActivate x%showX% y%showY% w%guiWidth% h%guiheight%
+            } else {
+                Gui, %GuiName%:Hide
+            }
+        } else {
+            Gui, %GuiName%:Hide
+        }
 
         if (baseGuiName = "StatusMessage") {
             SetTimer, % resetStatusFunc, Off
@@ -191,27 +206,39 @@ SetReposition(){
     if (winTitle = "")
         return
     instanceHwnd := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
-    if (!instanceHwnd)
+    if (!instanceHwnd) {
+        for _, baseName in ["StatusMessage", "AvgRuns", "AutoGPTest", "AccountInfo"] {
+            gName := baseName . scriptName
+            Gui, %gName%:+LastFoundExist
+            if (WinExist())
+                Gui, %gName%:Hide
+        }
+        for _, tbName in ["1", "ToolBar"] {
+            Gui, %tbName%:+LastFoundExist
+            if (WinExist())
+                Gui, %tbName%:Hide
+        }
         return
+    }
 
     WinGetPos, xpos, ypos, Width, Height, ahk_id %instanceHwnd%
+    if (Width <= 0)
+        return
     baseX := xpos + 4
-    if (!baseX)
-        baseX := 0
     statusY := ypos + 559
-    if (!statusY)
-        statusY := 0
     metricsY := ypos + 615
-    if (!metricsY)
-        metricsY := 0
 
     GuiName := "StatusMessage" . scriptName
     Gui, %GuiName%:+LastFoundExist
     CurrentHwnd := WinExist()
     if (CurrentHwnd) {
         WinGetPos, CurX, CurY,,, ahk_id %CurrentHwnd%
-        if (CurX != baseX || CurY != statusY)
+        isVis := DllCall("IsWindowVisible", "Ptr", CurrentHwnd)
+        if (!isVis || CurX != baseX || CurY != statusY) {
+            Gui, %GuiName%:+Owner%instanceHwnd% +LastFound
+            DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
             Gui, %GuiName%:Show, NoActivate x%baseX% y%statusY%
+        }
     }
 
     for _, subName in ["AvgRuns" . scriptName, "AutoGPTest" . scriptName] {
@@ -219,8 +246,12 @@ SetReposition(){
         subHwnd := WinExist()
         if (subHwnd) {
             WinGetPos, sCurX, sCurY,,, ahk_id %subHwnd%
-            if (sCurX != baseX || sCurY != metricsY)
+            isVis := DllCall("IsWindowVisible", "Ptr", subHwnd)
+            if (!isVis || sCurX != baseX || sCurY != metricsY) {
+                Gui, %subName%:+Owner%instanceHwnd% +LastFound
+                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
                 Gui, %subName%:Show, NoActivate x%baseX% y%metricsY%
+            }
         }
     }
 }

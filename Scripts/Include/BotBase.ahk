@@ -195,9 +195,19 @@ MaxRetries := 10
 RetryCount := 0
 Loop {
     try {
-        WinGetPos, x, y, Width, Height, % "ahk_id " . getMuMuHwnd(session.get("winTitle"))
+        OwnerWND := getMuMuHwnd(session.get("winTitle"))
+        if (!OwnerWND)
+            throw Exception("MuMu client window not found")
+        WinGetPos, x, y, Width, Height, ahk_id %OwnerWND%
+        if (Width <= 0)
+            throw Exception("MuMu client window not ready")
         sleep, 1000
         OwnerWND := getMuMuHwnd(session.get("winTitle"))
+        if (!OwnerWND)
+            throw Exception("MuMu client window disappeared")
+        WinGetPos, x, y, Width, Height, ahk_id %OwnerWND%
+        if (Width <= 0)
+            throw Exception("MuMu client window size invalid")
         x4 := x + 4
         y4 := y + 529
         buttonWidth := 50
