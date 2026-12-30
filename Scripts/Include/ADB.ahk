@@ -442,23 +442,32 @@ initializeAdbShell() {
                 ; Attempt to start adb shell (zero-conhost pipe shell when NativeBridge is enabled)
                 ADB_LogTrace("initializeAdbShell exec adb shell addr=" . adbAddr . " bridge=" . (useBridge ? 1 : 0))
                 startedNative := false
+                nativeSpawned := false
                 if (useBridge && (fnPsStart := ADB_NativeFn("NativeEngine_PsStart"))) {
-                    slot := fnPsStart.Call(quotedAdb . " -s " . adbAddr . " shell")
-                    if (slot >= 0) {
-                        fnPid := ADB_NativeFn("NativeEngine_PsGetPid")
-                        fnAlive := ADB_NativeFn("NativeEngine_PsIsAlive")
-                        session.set("adbShell", {_isNativePipe: true, slot: slot, ProcessID: (fnPid ? fnPid.Call(slot) : 0), Status: 0})
-                        Sleep, 200
-                        if (fnAlive && fnAlive.Call(slot)) {
-                            if (fnIpc := ADB_NativeFn("NativeEngine_EnsureIpc"))
-                                fnIpc.Call()
-                            startedNative := true
-                        } else {
-                            ADB_CloseShell()
+                    Loop, 2 {
+                        slot := fnPsStart.Call(quotedAdb . " -s " . adbAddr . " shell")
+                        if (slot >= 0) {
+                            nativeSpawned := true
+                            fnPid := ADB_NativeFn("NativeEngine_PsGetPid")
+                            fnAlive := ADB_NativeFn("NativeEngine_PsIsAlive")
+                            session.set("adbShell", {_isNativePipe: true, slot: slot, ProcessID: (fnPid ? fnPid.Call(slot) : 0), Status: 0})
+                            Sleep, 200
+                            if (fnAlive && fnAlive.Call(slot)) {
+                                if (fnIpc := ADB_NativeFn("NativeEngine_EnsureIpc"))
+                                    fnIpc.Call()
+                                startedNative := true
+                                break
+                            } else {
+                                ADB_CloseShell()
+                                if (A_Index = 1)
+                                    Sleep, 250
+                            }
+                        } else if (A_Index = 1) {
+                            Sleep, 250
                         }
                     }
                 }
-                if (!startedNative) {
+                if (!startedNative && !nativeSpawned) {
                     session.set("adbShell", ComObjCreate("WScript.Shell").Exec(quotedAdb . " -s " . adbAddr . " shell"))
                     ADB_AssignToShellJob(session.get("adbShell").ProcessID)
                     Sleep, 500
