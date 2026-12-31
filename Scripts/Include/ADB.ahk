@@ -478,7 +478,7 @@ waitUntilActivatePTCGPApp(){
     startTick := DllCall("kernel32\GetTickCount64", "Int64")
     session.set("baseTime", A_TickCount)
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
-    focusCmd := "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'"
+    focusCmd := "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'"
     ADB_LogTrace("waitUntilActivatePTCGPApp started")
     Loop, {
         liveShellFn := Func("ADB_HasLiveShell")
@@ -631,8 +631,10 @@ startPTCGPApp(isMain := false) {
             FixPTCGPAppUserPreferencesOwnership()
             adbWriteRaw("am start -W -n jp.pokemon.pokemontcgp/com.unity3d.player.UnityPlayerActivity -f 0x10018000")
             DelayH(100)
-        } else if (retryCount > 0) {
-            ADB_LogTrace("startPTCGPApp retry with active pid; re-issuing am start")
+        } else if (retryCount > 0 || !isPTCGPAppInFocus()) {
+            ADB_LogTrace("startPTCGPApp active pid without focus (retry=" . retryCount . "); issuing am start")
+            if (retryCount = 0)
+                FixPTCGPAppUserPreferencesOwnership()
             adbWriteRaw("am start -W -n jp.pokemon.pokemontcgp/com.unity3d.player.UnityPlayerActivity -f 0x10018000")
             DelayH(100)
         }
@@ -807,7 +809,7 @@ isPTCGPAppInFocus() {
     global session
 
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
+    result := CmdRet(adbCommand . " shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'")
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
     return InStr(result, "jp.pokemon.pokemontcgp")
 }
@@ -846,13 +848,33 @@ TriggerGameRestart(reason, RL := true) {
 ; bootPhase=true enables focus recovery; use only during waitForAppBootScreen().
 handleAppHealthDuringSearch(imageName, bootPhase := false) {
     prof := Prof_Scope(A_ThisFunc)
+    global session
     static refocusFailures := 0
+    static bootTerminatedStreak := 0
+
+    if (bootPhase) {
+        fsStart := IsObject(session) ? session.get("failSafe") : 0
+        if (fsStart && ((A_TickCount - fsStart) < 8000)) {
+            bootTerminatedStreak := 0
+            return false
+        }
+    }
 
     if (isTerminatePTCGPAppByADBShell()) {
+        if (bootPhase) {
+            bootTerminatedStreak++
+            if (bootTerminatedStreak < 2) {
+                isTerminatePTCGPAppByADBShell("invalidate")
+                Sleep, 1000
+                return false
+            }
+        }
+        bootTerminatedStreak := 0
         refocusFailures := 0
         TriggerGameRestart("Stuck at " . imageName . "... (App terminated)")
         return true
     }
+    bootTerminatedStreak := 0
 
     if (!bootPhase)
         return false

@@ -1979,6 +1979,9 @@ GoToMain() {
     dexSwipeHits := 0
     unrecognizedCount := 0
     Loop, {
+        if (handleAppHealthDuringSearch("GoToMain"))
+            return false
+
         ; Never run DownloadUpdate over an active Home screen (avoids OCR on
         ; GoToMain's normal quit-dialog exit), and pass declineResumeBattle=false
         ; so a quit dialog over Welcome is left to GoToMain's own handler below.
@@ -2039,6 +2042,16 @@ GoToMain() {
             unrecognizedCount := 0
             adbClick_wbb(146, 489)
             Delay(1)
+            continue
+        }
+
+        if (FindOrLoseImage("Common_BlurryMyCards", 0, 0, , true)) {
+            unrecognizedCount := 0
+            adbClick_wbb(140, 433) ; Advance My Cards tutorial (Next / OK)
+            Delay(1)
+            session.set("failSafe", A_TickCount)
+            failSafeTime := 0
+            CreateStatusMessage("Moving to Main`n(dismiss My Cards tutorial)")
             continue
         }
 

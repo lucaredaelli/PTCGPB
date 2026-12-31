@@ -817,11 +817,11 @@ StartCleanup() {
     }
 
     LogTrace("Running ptcgpb cleanup", "ADB.txt")
-    if (!adbWriteRaw("/data/ptcgp/ptcgpb cleanup")) {
+    if (!adbWriteRaw("/data/ptcgp/ptcgpb cleanup", false, 15000)) {
         LogWarn("StartCleanup failed to run ptcgpb cleanup", "ADB.txt")
         return false
     }
-    if (!adbWriteRaw("/data/ptcgp/ptcgpb specialpack")) {
+    if (!adbWriteRaw("/data/ptcgp/ptcgpb specialpack", false, 15000)) {
         LogWarn("StartCleanup failed to run ptcgpb specialpack", "ADB.txt")
         return false
     }
