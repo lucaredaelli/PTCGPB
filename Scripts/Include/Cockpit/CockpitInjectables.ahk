@@ -126,6 +126,8 @@ Injectables_CountNonEmptyLines(path) {
 
 Injectables_CountRawXml(dir, minPacks) {
     count := 0
+    packMap := ""
+    packMapLoaded := false
     Loop, Files, %dir%\*.xml
     {
         ; AHK Loop, Files gives filename in A_LoopFileName
@@ -134,6 +136,18 @@ Injectables_CountRawXml(dir, minPacks) {
             continue
         if (RegExMatch(fn, "^(\d+)P_\d+_\d+\([BT]+\)\.xml$", m)) {
             if ((m1 + 0) >= minPacks)
+                count++
+        } else if (RegExMatch(fn, "^([A-Za-z0-9]{10,})\.xml$", m2)) {
+            if (minPacks <= 0) {
+                count++
+                continue
+            }
+            if (!packMapLoaded) {
+                packMapLoaded := true
+                if (IsFunc("AccountMetadata_GetPackCountMap"))
+                    packMap := Func("AccountMetadata_GetPackCountMap").Call()
+            }
+            if (IsObject(packMap) && packMap.HasKey(m21) && (packMap[m21] + 0) >= minPacks)
                 count++
         }
     }

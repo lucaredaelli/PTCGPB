@@ -13,6 +13,9 @@ global g_aggOverlayPollingEnabled := false
 global g_aggIgnoreHistoricalLogs := false
 global g_aggPackCountMap := {}
 global g_aggPackCountMapLastEpoch := 0
+global g_aggBootEpoch := 0
+global g_aggPrevUnexpectedDeadCount := -1
+global g_aggAlertLastDiscord := {}
 
 Agg_InitEngine() {
     global g_aggSessionStartEpoch, g_aggSessionId, g_aggStartEpoch
@@ -47,6 +50,9 @@ Agg_InitEngine() {
     g_aggIgnoreHistoricalLogs := false
     g_aggPackCountMap := {}
     g_aggPackCountMapLastEpoch := 0
+    g_aggBootEpoch := CockpitState_NowEpoch()
+    g_aggPrevUnexpectedDeadCount := -1
+    g_aggAlertLastDiscord := {}
 
     if (!Agg_LoadRuntimeState(g_aggSessionId)) {
         ; Fresh bot session: ignore historical instance logs on first observation
@@ -58,7 +64,13 @@ Agg_InitEngine() {
 }
 
 Agg_TickBody() {
-    global g_aggState, g_aggSessionStartEpoch, g_aggLastShiftEpoch, g_aggLastMode, botConfig
+    global g_aggState, g_aggSessionStartEpoch, g_aggLastShiftEpoch, g_aggLastMode, botConfig, PROF_ENABLED
+    static lastProfFlushTick := 0
+    prof := Prof_Scope(A_ThisFunc)
+    if (PROF_ENABLED && IsFunc("Prof_SnapshotLive") && (!lastProfFlushTick || (A_TickCount - lastProfFlushTick) >= 60000)) {
+        lastProfFlushTick := A_TickCount
+        Func("Prof_SnapshotLive").Call()
+    }
 
     botConfig.loadSettingsToConfig("ALL")
     instancesConfigured := (botConfig.get("Instances") + 0)
@@ -97,8 +109,10 @@ Agg_TickBody() {
     instancesRunning := 0
     instancesStuck := 0
     instancesDead := 0
+    instancesUnexpectedDead := 0
     instancesIdle := 0
 
+    guiCache := ""
     Loop, % instancesConfigured {
         N := A_Index
         info := Agg_ReadInstanceIni(N)
@@ -166,17 +180,24 @@ Agg_TickBody() {
             }
         }
 
-        ; Overlays/AvgRuns/StatusMessage are AutoHotkeyGUI on the script PID (+Owner MuMu).
-        ; WinGetText title match fails for Gui names reliably; enumerate by PID instead.
-        guiTxt := Agg_ReadInstanceOverlayText(N)
-        if (guiTxt = "")
-            guiTxt := Agg_ReadInstanceStatusGuiText(N)
-        uiState := Agg_ParseOverlayStatus(guiTxt)
-        livePacks := Agg_ParseOverlayPacks(guiTxt)
+        if (info.liveMetricsVer >= 1) {
+            uiState := info.uiState
+            livePacks := (info.liveAccount = "" || info.liveAccount = accountFromIni) ? info.livePacks : -1
+            overlayRuns := info.liveRuns
+        } else {
+            ; Legacy fallback for instances not yet reloaded: one WinGet List per tick
+            ; with non-blocking SendMessageTimeoutW (15ms max, SMTO_ABORTIFHUNG).
+            if (!IsObject(guiCache))
+                guiCache := Agg_BuildGuiOverlayCache()
+            scriptPid := Agg_GetInstanceScriptPid(N)
+            ownerHwnd := Agg_GetInstanceWindowHwnd(N)
+            guiTxt := Agg_LookupGuiOverlayText(guiCache, scriptPid, ownerHwnd)
+            uiState := Agg_ParseOverlayStatus(guiTxt)
+            livePacks := Agg_ParseOverlayPacks(guiTxt)
+            overlayRuns := Agg_ParseOverlayRuns(guiTxt)
+        }
         if (livePacks >= 0)
             prev.livePacks := livePacks
-
-        overlayRuns := Agg_ParseOverlayRuns(guiTxt)
         ; ListView Runs: prefer AvgRuns "Runs:" (same scrape as packs); else INI Metrics\rerolls; else ring samples.
         if (overlayRuns >= 0)
             prev.runsDisplayed := overlayRuns + 0
@@ -191,6 +212,8 @@ Agg_TickBody() {
                 prev.livePacks := livePacksMeta
         }
         isAlive := Agg_IsInstanceScriptAlive(N)
+        if (isAlive)
+            prev.deadSinceEpoch := 0
         if (prev.stuckActive && !signals.stuckHits && isAlive && prev.stuckSinceEpoch > 0) {
             runStartedAfterStuck := (info.lastStartEpoch > prev.stuckSinceEpoch
                 && info.lastStartEpoch > info.lastEndEpoch)
@@ -203,11 +226,22 @@ Agg_TickBody() {
         }
         activeByRunClock := (info.lastStartEpoch > info.lastEndEpoch)
 
+        isExplicitlyStopped := (Trim(info.uiState) = "stopped")
         status := "idle"
         statusSince := nowEpoch
         if (!isAlive
-            && (info.lastStartEpoch > 0 || info.lastEndEpoch > 0 || prev.lastStatus != "")) {
-            status := "dead"
+            && (isExplicitlyStopped || info.lastStartEpoch > 0 || info.lastEndEpoch > 0 || prev.lastStatus != "")) {
+            if (!prev.HasKey("deadSinceEpoch") || prev.deadSinceEpoch <= 0)
+                prev.deadSinceEpoch := nowEpoch
+            if (isExplicitlyStopped || (nowEpoch - prev.deadSinceEpoch) >= 20) {
+                status := "dead"
+                statusSince := prev.deadSinceEpoch
+            } else {
+                status := (prev.lastStatus != "" && prev.lastStatus != "dead")
+                    ? prev.lastStatus : (activeByRunClock ? "running" : "idle")
+                statusSince := (prev.HasKey("statusSince") && prev.statusSince > 0)
+                    ? prev.statusSince : nowEpoch
+            }
         } else if (uiState = "pausing") {
             status := "pausing"
             statusSince := nowEpoch
@@ -262,8 +296,11 @@ Agg_TickBody() {
             instancesRunning += 1
         else if (status = "stuck")
             instancesStuck += 1
-        else if (status = "dead")
+        else if (status = "dead") {
             instancesDead += 1
+            if (!isExplicitlyStopped)
+                instancesUnexpectedDead += 1
+        }
         else
             instancesIdle += 1
     }
@@ -311,14 +348,24 @@ Agg_TickBody() {
     alerts := {}
     alerts["zeroInjectablesPending"] := (inj.total = 0 && mode != "Create Bots (13P)") ? 1 : 0
     alerts["allInstancesStuck"] := (instancesConfigured > 0 && instancesStuck >= instancesConfigured) ? 1 : 0
-    alerts["heartbeatLost"] := Agg_HeartbeatLost() ? 1 : 0
 
     if (alerts["zeroInjectablesPending"]
-        && (!prevAlerts.HasKey("zeroInjectablesPending") || !prevAlerts["zeroInjectablesPending"]))
+        && (!prevAlerts.HasKey("zeroInjectablesPending") || !prevAlerts["zeroInjectablesPending"])) {
         Agg_EmitEvent("warn", "global", 0, "alert", "Zero injectable accounts for " . mode)
+        if (runsCompletedSession > 0 && (nowEpoch - g_aggBootEpoch) > 30)
+            Agg_SendOwnerDiscordAlert("zeroInjectablesPending", "Queue empty", "0 injectable accounts remaining for " . mode . " (" . runsCompletedSession . " runs completed this session).")
+    }
     if (alerts["allInstancesStuck"]
-        && (!prevAlerts.HasKey("allInstancesStuck") || !prevAlerts["allInstancesStuck"]))
+        && (!prevAlerts.HasKey("allInstancesStuck") || !prevAlerts["allInstancesStuck"])) {
         Agg_EmitEvent("warn", "global", 0, "alert", "All instances are stuck")
+        Agg_SendOwnerDiscordAlert("allInstancesStuck", "All instances stuck", "All " . instancesConfigured . " instances are stuck (" . mode . ").")
+    }
+    if (g_aggPrevUnexpectedDeadCount >= 0 && instancesUnexpectedDead > g_aggPrevUnexpectedDeadCount
+        && instancesDead < instancesConfigured && (nowEpoch - g_aggBootEpoch) > 15) {
+        Agg_EmitEvent("warn", "global", 0, "alert", "Instance stopped unexpectedly (" . instancesDead . "/" . instancesConfigured . " dead)")
+        Agg_SendOwnerDiscordAlert("instanceDead", "Instance stopped", instancesDead . "/" . instancesConfigured . " instance(s) dead, " . instancesRunning . " running (" . mode . ").")
+    }
+    g_aggPrevUnexpectedDeadCount := instancesUnexpectedDead
     g_aggState.alerts := alerts
 
     Agg_WriteState(instancesConfigured, instancesRunning, instancesStuck
@@ -329,9 +376,11 @@ Agg_TickBody() {
 }
 
 Agg_ReadInstanceIni(N) {
+    prof := Prof_Scope(A_ThisFunc)
     path := getScriptBaseFolder() . "\Scripts\" . N . ".ini"
     info := { "lastStartEpoch": 0, "lastEndEpoch": 0, "rerolls": 0
-        , "currentAccount": "" }
+        , "currentAccount": "", "liveAccount": "", "liveMetricsVer": 0, "livePacks": -1
+        , "liveRuns": -1, "uiState": "" }
 
     if (!FileExist(path))
         return info
@@ -341,6 +390,13 @@ Agg_ReadInstanceIni(N) {
     info.lastEndEpoch := CockpitState_SecGet(m, "LastEndEpoch", 0) + 0
     info.rerolls := CockpitState_SecGet(m, "rerolls", 0) + 0
     info.currentAccount := CockpitState_SecGet(m, "currentAccount")
+    info.liveAccount := Trim(CockpitState_SecGet(m, "liveAccount", ""))
+    info.liveMetricsVer := CockpitState_SecGet(m, "liveMetricsVer", 0) + 0
+    lpRaw := Trim(CockpitState_SecGet(m, "livePacks", ""))
+    info.livePacks := (lpRaw != "") ? (lpRaw + 0) : -1
+    lrRaw := Trim(CockpitState_SecGet(m, "liveRuns", ""))
+    info.liveRuns := (lrRaw != "") ? (lrRaw + 0) : -1
+    info.uiState := CockpitState_SecGet(m, "uiState", "")
 
     return info
 }
@@ -348,17 +404,20 @@ Agg_ReadInstanceIni(N) {
 Agg_ReadMainIni() {
     global g_aggOverlayPollingEnabled
     path := getScriptBaseFolder() . "\Scripts\Main.ini"
-    info := { "isDead": 0, "lastSeenEpoch": 0, "status": "idle" }
+    alive := Agg_IsMainScriptAlive()
+    info := { "isDead": alive ? 0 : 1, "lastSeenEpoch": CockpitState_NowEpoch()
+        , "status": alive ? "running" : "dead" }
     if (!FileExist(path))
         return info
 
-    IniRead, id, %path%, Metrics, isDead, 0
-    if (id != "ERROR" && id != "")
-        info.isDead := (id + 0)
+    m := CockpitState_SecGet(CockpitState_ParseFile(path), "Metrics", {})
+    info.isDead := CockpitState_SecGet(m, "isDead", 0) + 0
+    liveMetricsVer := CockpitState_SecGet(m, "liveMetricsVer", 0) + 0
 
-    alive := Agg_IsMainScriptAlive()
     uiState := ""
-    if (g_aggOverlayPollingEnabled)
+    if (liveMetricsVer >= 1)
+        uiState := CockpitState_SecGet(m, "uiState", "")
+    else if (alive)
         uiState := Agg_ParseOverlayStatus(Agg_ReadMainOverlayText())
     if (!alive) {
         info.status := "dead"
@@ -367,26 +426,129 @@ Agg_ReadMainIni() {
     } else {
         info.status := "running"
     }
-    info.lastSeenEpoch := CockpitState_NowEpoch()
     return info
 }
 
-Agg_HeartbeatLost() {
-    path := getScriptBaseFolder() . "\HeartBeat.ini"
-    if (!FileExist(path))
+Agg_ReadGuiTextNonBlocking(guiHwnd) {
+    static bufCap := 256
+    if (!guiHwnd || !DllCall("IsWindow", "Ptr", guiHwnd))
+        return ""
+    WinGet, ctrlList, ControlListHwnd, ahk_id %guiHwnd%
+    if (ctrlList = "")
+        return ""
+    VarSetCapacity(txtBuf, bufCap * 2, 0)
+    out := ""
+    Loop, Parse, ctrlList, `n
+    {
+        ctrlHwnd := A_LoopField + 0
+        if (!ctrlHwnd)
+            continue
+        outLen := 0
+        if (!DllCall("SendMessageTimeoutW", "Ptr", ctrlHwnd, "UInt", 0x000D, "UPtr", bufCap, "Ptr", &txtBuf, "UInt", 0x0002, "UInt", 15, "UPtr*", outLen, "Ptr"))
+            continue
+        if (outLen > 0) {
+            chunk := StrGet(&txtBuf, outLen, "UTF-16")
+            if (chunk != "")
+                out .= (out != "" ? "`n" : "") . chunk
+        }
+    }
+    return out
+}
+
+Agg_BuildGuiOverlayCache() {
+    prof := Prof_Scope(A_ThisFunc)
+    cache := { byPid: {}, byOwner: {} }
+    prevHidden := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+    WinGet, guiList, List, ahk_class AutoHotkeyGUI
+    selfPid := DllCall("GetCurrentProcessId", "UInt")
+    Loop, % guiList {
+        guiHwnd := guiList%A_Index%
+        WinGet, guiPid, PID, ahk_id %guiHwnd%
+        if (guiPid = selfPid)
+            continue
+        txt := Agg_ReadGuiTextNonBlocking(guiHwnd)
+        if (txt = "")
+            continue
+        if (guiPid) {
+            pKey := guiPid + 0
+            cache.byPid[pKey] := cache.byPid.HasKey(pKey) ? (cache.byPid[pKey] . "`n" . txt) : txt
+        }
+        ownedBy := DllCall("GetWindow", "Ptr", guiHwnd, "UInt", 4, "Ptr")
+        if (ownedBy) {
+            oKey := ownedBy + 0
+            cache.byOwner[oKey] := cache.byOwner.HasKey(oKey) ? (cache.byOwner[oKey] . "`n" . txt) : txt
+        }
+    }
+    DetectHiddenWindows, %prevHidden%
+    return cache
+}
+
+Agg_LookupGuiOverlayText(cache, scriptPid, ownerHwnd) {
+    if (!IsObject(cache))
+        return ""
+    if (scriptPid) {
+        pKey := scriptPid + 0
+        if (cache.byPid.HasKey(pKey))
+            return cache.byPid[pKey]
+    }
+    if (ownerHwnd) {
+        oKey := ownerHwnd + 0
+        if (cache.byOwner.HasKey(oKey))
+            return cache.byOwner[oKey]
+    }
+    return ""
+}
+
+Agg_JsonEscape(str) {
+    str := StrReplace(str, "\", "\\")
+    str := StrReplace(str, """", "\""")
+    str := StrReplace(str, "`r", "")
+    str := StrReplace(str, "`n", "\n")
+    str := StrReplace(str, "`t", "\t")
+    return str
+}
+
+Agg_SendOwnerDiscordAlert(alertKey, title, details, cooldownSec := 1800) {
+    global botConfig, g_aggAlertLastDiscord
+    ownerHook := Trim(botConfig.get("heartBeatOwnerWebHookURL"))
+    if (ownerHook = "")
         return false
-    FileGetTime, mtime, %path%, M
-    nowLocal := A_Now
-    EnvSub, nowLocal, %mtime%, Seconds
-    return (nowLocal > 120)
+
+    nowEpoch := CockpitState_NowEpoch()
+    if (g_aggAlertLastDiscord.HasKey(alertKey)) {
+        elapsed := nowEpoch - (g_aggAlertLastDiscord[alertKey] + 0)
+        if (elapsed >= 0 && elapsed < cooldownSec)
+            return false
+    }
+    g_aggAlertLastDiscord[alertKey] := nowEpoch
+
+    msg := Chr(0x26A0) . " **Cockpit Alert " . Chr(0x00B7) . " " . title . "**`n" . details
+    payloadFile := A_Temp . "\ptcgpb_cockpit_alert_" . A_TickCount . "_" . alertKey . ".json"
+    jsonBody := "{""content"":""" . Agg_JsonEscape(msg) . """}"
+    try {
+        f := FileOpen(payloadFile, "w", "UTF-8-RAW")
+        if (!IsObject(f))
+            return false
+        f.Write(jsonBody)
+        f.Close()
+        cmd := ComSpec . " /c curl.exe -sS --max-time 15 -H ""Content-Type: application/json"" --data-binary @""" . payloadFile . """ """ . ownerHook . """ >nul 2>&1 & del /q """ . payloadFile . """"
+        Run, %cmd%, , Hide
+        return true
+    } catch {
+        if (FileExist(payloadFile))
+            FileDelete, %payloadFile%
+        return false
+    }
 }
 
 Agg_IsInstanceScriptAlive(N) {
+    prof := Prof_Scope(A_ThisFunc)
     prevMode := A_TitleMatchMode
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    title := N . ".ahk ahk_class AutoHotkey"
+    title := "\Scripts\" . N . ".ahk - AutoHotkey ahk_class AutoHotkey"
     found := WinExist(title) ? true : false
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
@@ -394,6 +556,7 @@ Agg_IsInstanceScriptAlive(N) {
 }
 
 Agg_ReadInstanceOverlayText(N) {
+    prof := Prof_Scope(A_ThisFunc)
     scriptPid := Agg_GetInstanceScriptPid(N)
     ownerHwnd := Agg_GetInstanceWindowHwnd(N)
     return Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd)
@@ -404,7 +567,7 @@ Agg_GetInstanceScriptPid(N) {
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
     SetTitleMatchMode, 2
-    WinGet, pid, PID, % N . ".ahk ahk_class AutoHotkey"
+    WinGet, pid, PID, % "\Scripts\" . N . ".ahk - AutoHotkey ahk_class AutoHotkey"
     SetTitleMatchMode, %prevMode%
     DetectHiddenWindows, %prevHidden%
     return pid ? pid : 0
@@ -446,6 +609,7 @@ Agg_ReadMainOverlayText() {
 }
 
 Agg_ReadOwnedGuiOverlayText(scriptPid, ownerHwnd) {
+    prof := Prof_Scope(A_ThisFunc)
     if (!scriptPid && !ownerHwnd)
         return ""
     prevHidden := A_DetectHiddenWindows
@@ -492,6 +656,7 @@ Agg_ParseOverlayStatus(rawText) {
 }
 
 Agg_ReadInstanceStatusGuiText(N) {
+    prof := Prof_Scope(A_ThisFunc)
     prevMode := A_TitleMatchMode
     prevHidden := A_DetectHiddenWindows
     DetectHiddenWindows, On
@@ -557,6 +722,7 @@ Agg_WriteState(instancesConfigured, instancesRunning, instancesStuck
     , avgRunSec, medianRunSec, p95RunSec, avgRunBins, nowEpoch, instanceData) {
 
     global g_aggState, g_aggSessionStartEpoch, g_aggSessionId
+    prof := Prof_Scope(A_ThisFunc)
 
     b := CockpitState_NewBuilder()
 
@@ -573,7 +739,6 @@ Agg_WriteState(instancesConfigured, instancesRunning, instancesStuck
     CockpitState_AddKey(b, "instancesStuck", instancesStuck)
     CockpitState_AddKey(b, "instancesIdle", instancesIdle)
     CockpitState_AddKey(b, "instancesDead", instancesDead)
-    CockpitState_AddKey(b, "heartbeatPresent", Agg_HeartbeatLost() ? 0 : 1)
     CockpitState_AddKey(b, "lastAggregatorEpoch", nowEpoch)
 
     CockpitState_AddSection(b, "Eta")
@@ -689,6 +854,7 @@ Agg_Max(a, b) {
 
 Agg_PollInstanceLogSignals(instanceNum, instState, nowEpoch := 0) {
     global g_aggIgnoreHistoricalLogs
+    prof := Prof_Scope(A_ThisFunc)
     result := { "gpFound": false, "stuckHits": 0, "restarted": false, "recovered": false
         , "lastStuckReason": "log signal" }
     logsDir := getScriptBaseFolder() . "\Logs"

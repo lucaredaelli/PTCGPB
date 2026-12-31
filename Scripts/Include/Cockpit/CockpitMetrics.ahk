@@ -289,3 +289,73 @@ Metrics_FormatDurationHMS(seconds) {
     s := rest - m * 60
     return Format("{:02}", h) . ":" . Format("{:02}", m) . ":" . Format("{:02}", s)
 }
+
+Metrics_ParseCsvInts(csv) {
+    arr := []
+    if (csv = "")
+        return arr
+    Loop, Parse, csv, `,
+    {
+        tok := Trim(A_LoopField)
+        if (tok = "")
+            continue
+        arr.Push(tok + 0)
+    }
+    return arr
+}
+
+Metrics_SumArray(arr) {
+    total := 0
+    if (!IsObject(arr))
+        return 0
+    Loop, % arr.Length()
+        total += (arr[A_Index] + 0)
+    return total
+}
+
+Metrics_RenderSparkline(valuesOrCsv, width := 12) {
+    vals := IsObject(valuesOrCsv) ? valuesOrCsv : Metrics_ParseCsvInts(valuesOrCsv)
+    if (width <= 0)
+        width := 12
+
+    padded := []
+    n := vals.Length()
+    if (n > width) {
+        startIdx := n - width + 1
+        Loop, %width%
+            padded.Push(vals[startIdx + A_Index - 1] + 0)
+    } else {
+        Loop, % (width - n)
+            padded.Push(0)
+        Loop, %n%
+            padded.Push(vals[A_Index] + 0)
+    }
+
+    maxVal := 0
+    Loop, %width% {
+        if (padded[A_Index] > maxVal)
+            maxVal := padded[A_Index]
+    }
+
+    out := ""
+    if (maxVal <= 0) {
+        Loop, %width%
+            out .= Chr(0x2581)
+        return out
+    }
+
+    Loop, %width% {
+        v := padded[A_Index]
+        if (v <= 0) {
+            out .= Chr(0x2581)
+            continue
+        }
+        lvl := 1 + Floor((v / maxVal) * 6.999)
+        if (lvl < 1)
+            lvl := 1
+        else if (lvl > 7)
+            lvl := 7
+        out .= Chr(0x2581 + lvl)
+    }
+    return out
+}

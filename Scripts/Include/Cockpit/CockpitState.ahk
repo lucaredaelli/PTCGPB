@@ -90,6 +90,7 @@ CockpitState_GetSection(section) {
 }
 
 CockpitState_Read() {
+    prof := Prof_Scope(A_ThisFunc)
     state := { "Schema": {}, "Global": {}, "Eta": {}, "Queues": {}
         , "Throughput": {}, "ModeStats": {}, "Runtime": {}, "Events": {}
         , "Alerts": {}, "Main": {}, "Instances": [] }
@@ -208,12 +209,15 @@ CockpitState_CommitTo(builder, path) {
     f.Write(builder["buf"])
     f.Close()
 
-    if (FileExist(path))
-        FileDelete, %path%
-    FileMove, %tmpPath%, %path%, 1
-    if (ErrorLevel) {
-        return 0
+    Loop, 5 {
+        FileMove, %tmpPath%, %path%, 1
+        if (!ErrorLevel) {
+            lastBufByPath[path] := builder["buf"]
+            return 1
+        }
+        Sleep, % (15 * A_Index)
     }
-    lastBufByPath[path] := builder["buf"]
-    return 1
+    if (FileExist(tmpPath))
+        FileDelete, %tmpPath%
+    return 0
 }
