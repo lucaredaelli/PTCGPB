@@ -575,18 +575,29 @@ SafeReload(reason := "") {
     currentPID := DllCall("GetCurrentProcessId", "UInt")
     LogReloadMessage("SafeReload requested | script=" . A_ScriptName . " | pid=" . currentPID . " | reason=" . reason)
 
-    if(IsFunc("CleanupBeforeExit")) {
-        OnExit("CleanupBeforeExit", 0)
-        cleanupFn := Func("CleanupBeforeExit")
-        cleanupFn.Call()
+    ; Disable periodic timers so a background callback (e.g. VRAM PDH query)
+    ; cannot interrupt or block WM_CLOSE while the replacement process starts up.
+    for _, timerName in ["LiveMetricsTimer", "RefreshAccountLists", "HideAllocatedConsole"] {
+        if (IsLabel(timerName))
+            SetTimer, %timerName%, Off
     }
 
-    Reload
-    Sleep, 1000
-    if (ErrorLevel) {
-        LogReloadMessage("Built-in Reload returned ErrorLevel=" . ErrorLevel . " | reason=" . reason)
-        reloadInProgress := false
+    for _, cleanupName in ["CleanupBeforeExit", "Main_CleanupBeforeExit"] {
+        if (IsFunc(cleanupName)) {
+            OnExit(cleanupName, 0)
+            cleanupFn := Func(cleanupName)
+            cleanupFn.Call()
+        }
     }
+
+    Critical, Off
+    Reload
+    ; Stay idle in Sleep so the replacement /restart instance can close this
+    ; process immediately via WM_CLOSE, even if startup takes >1s under load.
+    ; Never return to the caller after CleanupBeforeExit() has torn down IPC/ADB.
+    Sleep, 10000
+    LogReloadMessage("Built-in Reload did not terminate previous instance within 10s; exiting | pid=" . currentPID . " | reason=" . reason)
+    ExitApp
 }
 
 LogReloadMessage(message) {
