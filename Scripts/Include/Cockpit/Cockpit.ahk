@@ -26,9 +26,11 @@ SetWorkingDir %A_ScriptDir%\..\..
 #Include MumuHelper.ahk
 #Include Utils.ahk
 #Include AccountMetadata.ahk
+#Include Gdip_All.ahk
 #Include UiTheme.ahk
 #Include Cockpit\CockpitState.ahk
 #Include Cockpit\CockpitMetrics.ahk
+#Include Cockpit\CockpitTrendsChart.ahk
 #Include Cockpit\CockpitInjectables.ahk
 #Include Cockpit\CockpitAggregatorEngine.ahk
 
@@ -85,10 +87,12 @@ global g_ageFilterText := ""
 global g_ageFilterStatus := "All"
 global g_ageFilterInst := "All"
 global g_ageEvalMode := "Inject Packs"
+global g_ageRewardsDaily := 0
 global g_ageRewardsWonder := 1
 global g_ageRewardsSpecial := 1
 global g_ageRewardsGift := 1
 global g_ageRewardsShine := 0
+global g_ageRewardsSpecialPack := 0
 global g_ageInstSortCol := 0
 global g_ageInstSortDir := 1
 global g_ageAcctSortCol := 4
@@ -107,8 +111,26 @@ global INST_SEG_W_IDLE := 84
 global INST_SEG_W_DEAD := 88
 global g_instSingleMode := true
 global g_dragTimersPaused := false
-global g_cockpitMainTabIdx := 1           ; Instances=1, Recent events=2 (skip expensive tab updates while hidden)
+global g_cockpitMainTabIdx := 1           ; Instances=1, Recent events=2, Trends=3 (skip expensive tab updates while hidden)
 global g_instLayoutLineCache := ""        ; avoids redundant Moves in Cockpit_LayoutInstancesSingle
+global COCKPIT_ACTION_BAR_OPEN_H := 40
+global g_controlsOpen := Cockpit_LoadControlsOpen()
+global g_ctrlTarget := "all"
+global g_cockpitGdipToken := 0
+global g_trendsPicHwnd := 0
+global g_trendsPrevHbm := 0
+global g_trendsLastSig := ""
+global g_selectedInstId := 0
+global g_instStatusById := {}
+global g_pendingReloadAfter := {}
+global g_pendingStopAfter := {}
+global g_mainStatusCur := ""
+global g_allPausedCur := 0
+global g_mainEnabledCur := 0
+global g_stopModalInstId := 0
+global ckStopRememberSingle := 0
+global ckStopRememberAll := 0
+global ckStopRememberMain := 0
 Loop, 12
     g_emptySparkline .= Chr(0x2581)
 
@@ -180,6 +202,8 @@ if (g_ageStandalone) {
     else
         Gui, CockpitAge:Show, w680 h%g_ageWindowH%, Injection Queue
 } else {
+    g_cockpitGdipToken := Gdip_Startup()
+    OnExit("Cockpit_OnExitCleanup")
     Cockpit_BuildGui()
     Agg_InitEngine()
     Agg_TickBody()
@@ -240,12 +264,15 @@ Cockpit_BuildGui() {
 
     ; --- MODE: big, prominent ---
     Gui, Font, s16 c%THEME_ACCENT% Bold, %THEME_FONT%
-    ; Buttons start at GUI_W-394 (Card Database). Mode label stops 10px before that (lbl x14; w=W-418 -> right edge at W-404)
-    Gui, Add, Text, % "x14 y8 w" . (GUI_W - 418) . " h32 vlblModeVal Background" . THEME_BG, (loading...)
+    Gui, Add, Text, % "x14 y8 w" . (GUI_W - 350) . " h32 vlblModeVal Background" . THEME_BG, (loading...)
     Gui, Font, s9 c%THEME_TEXT% Bold, %THEME_FONT%
-    Gui, Add, Button, % "x" . (GUI_W - 394) . " y12 w120 h22 vbtnCardDb gCockpit_OpenCardDatabase", Card Database
-    Gui, Add, Button, % "x" . (GUI_W - 264) . " y12 w120 h22 vbtnAgeView gCockpit_OpenAgeView", Injection Queue
-    Gui, Add, Button, % "x" . (GUI_W - 134) . " y12 w120 h22 vbtnCols gCockpit_OpenColumns", Customise
+    Gui, Add, Button, % "x" . (GUI_W - 323) . " y10 w112 h26 vbtnCardDb gCockpit_OpenCardDatabase", Card Database
+    Gui, Add, Button, % "x" . (GUI_W - 205) . " y10 w112 h26 vbtnAgeView gCockpit_OpenAgeView", Injection Queue
+    Gui, Add, Progress, % "x" . (GUI_W - 85) . " y14 w1 h18 Background2A303C c2A303C vHeaderToolbarDiv Disabled", 100
+    Gui, Font, s10 c%THEME_TEXT% Norm, Segoe MDL2 Assets
+    Gui, Add, Button, % "x" . (GUI_W - 76) . " y10 w28 h26 vbtnControls hwndhBtnControls gCockpit_ToggleControlsBar", % Chr(0xE9E9)
+    Gui, Add, Button, % "x" . (GUI_W - 42) . " y10 w28 h26 vbtnCols hwndhBtnCols gCockpit_OpenColumns", % Chr(0xE713)
+    Gui, Font, s9 c%THEME_TEXT% Bold, %THEME_FONT%
     Cockpit_UpdateAgeButtonVisibility(botConfig.get("deleteMethod"))
 
     ; --- 2-column label/value grid ---
@@ -290,14 +317,14 @@ Cockpit_BuildGui() {
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, Tab2, % "x10 y" . tabTopY . " w" . tabCtrlW . " h" . provisionalTabOuter
         . " vtxMainTabs gCockpit_MainTab Choose1 Background" . THEME_BG
-        , % "Instances|Recent events"
+        , % "Instances|Recent events|Trends"
 
     ; --- Tab: Instances ---
     Gui, Tab, Instances,, Exact
     lvInnerW := tabCtrlW - 2 * COCKPIT_TAB_MARGIN_X
     ; +0x2000 = LVS_NOSCROLL
     Gui, Add, ListView, % "x" . COCKPIT_TAB_MARGIN_X . " y10 w" . lvInnerW . " h200"
-        . " vInstancesLv gCockpit_OnInstancesLv hwndhLv -Multi -ReadOnly Background15171B cF2F4F5 -0x100000 -0x200000 +0x2000 -E0x200 +Border"
+        . " vInstancesLv gCockpit_OnInstancesLv hwndhLv AltSubmit -Multi -ReadOnly Background15171B cF2F4F5 -0x100000 -0x200000 +0x2000 +0x8 -E0x200 +Border"
         , % Cockpit_BuildInstanceLvHeaderCsv()
     LV_HWND := hLv
 
@@ -307,24 +334,41 @@ Cockpit_BuildGui() {
     Cockpit_DisableColumnResize(hLv)
 
     lvHeight := Cockpit_MeasureLvHeight(hLv, lvRows)
-    innerH := lvHeight + 24
+    innerH := lvHeight + 16 + Cockpit_EffectiveActionBarH()
     if (innerH < g_cockpitMinTabInner)
         innerH := g_cockpitMinTabInner
+    if (innerH < 226)
+        innerH := 226
     tabOuter := innerH + COCKPIT_TAB_STRIP
     ddlXInner := tabCtrlW - COCKPIT_TAB_MARGIN_X - 120
     evtTopRel := COCKPIT_EVENTS_FILTER + 12
     evtEditH := innerH - evtTopRel - 10
+    abSepY := 10 + lvHeight + 8
+    abBtnY := abSepY + 8
 
     GuiControl, Cockpit:Move, txMainTabs, % "h" . tabOuter
     ; Do not stretch ListView to fill the tab: only measured rows (avoids blank "extra" rows).
     GuiControl, Cockpit:Move, InstancesLv, % "h" . lvHeight . " w" . lvInnerW
+
+    Gui, Add, Progress, % "x" . COCKPIT_TAB_MARGIN_X . " y" . abSepY . " w" . lvInnerW . " h1 Background22262E c22262E vActionBarSep Disabled", 100
+    Gui, Font, s8 Norm cWhite, %THEME_FONT%
+    Gui, Add, Button, % "x" . COCKPIT_TAB_MARGIN_X . " y" . abBtnY . " w54 h24 vbtnTargetInst gCockpit_BtnTargetInst BackgroundTrans", Inst -
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 58) . " y" . abBtnY . " w54 h24 vbtnTargetAll gCockpit_BtnTargetAll BackgroundTrans", All
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 116) . " y" . abBtnY . " w54 h24 vbtnTargetMain gCockpit_BtnTargetMain BackgroundTrans", Main
+    Gui, Add, Progress, % "x" . (COCKPIT_TAB_MARGIN_X + 178) . " y" . (abBtnY + 1) . " w1 h22 Background2A303C c2A303C vActionBarDiv1 Disabled", 100
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 187) . " y" . abBtnY . " w119 h24 vbtnActStart gCockpit_BtnActStart BackgroundTrans", Start
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 311) . " y" . abBtnY . " w119 h24 vbtnActPause gCockpit_BtnActTogglePause BackgroundTrans", Pause
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 435) . " y" . abBtnY . " w119 h24 vbtnActReload gCockpit_BtnActReload BackgroundTrans", Reload
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 559) . " y" . abBtnY . " w119 h24 vbtnActReloadAfter gCockpit_BtnActReloadAfterRun BackgroundTrans", Reload After Run
+    Gui, Add, Button, % "x" . (COCKPIT_TAB_MARGIN_X + 683) . " y" . abBtnY . " w119 h24 vbtnActStop gCockpit_BtnActStop BackgroundTrans", Stop
+    Cockpit_LayoutActionBar(COCKPIT_TAB_MARGIN_X, abSepY, lvInnerW)
 
     ; --- Tab: Recent events ---
     Gui, Tab, Recent events,, Exact
     filterChoices := "All|Warnings|System"
     Loop, % instancesConfigured
         filterChoices .= "|Instance " . A_Index
-    Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
+    Gui, Font, s8 c%THEME_TEXT% Bold, %THEME_FONT%
     Gui, Add, DropDownList, % "x" . ddlXInner . " y10 w120 vddlEventFilter gCockpit_OnEventFilterChange Background15171B cF2F4F5"
         , %filterChoices%
     if (g_eventFilter = "")
@@ -335,20 +379,79 @@ Cockpit_BuildGui() {
         GuiControl, Cockpit:ChooseString, ddlEventFilter, All
     }
 
-    Gui, Font, s9 c%THEME_TEXT%, Consolas
+    Gui, Font, s9 c%THEME_TEXT% Bold, Consolas
     Gui, Add, Edit, % "x" . COCKPIT_TAB_MARGIN_X . " y" . evtTopRel . " w" . lvInnerW . " h" . evtEditH . " vEventsLog hwndhEv ReadOnly +0x800 +VScroll Background" . THEME_BG_ALT . " cE7ECEF"
         , (No events yet)
     EV_HWND := hEv
 
+    ; --- Tab: Trends ---
+    Gui, Tab, Trends,, Exact
+    trendsH := innerH - 22
+    if (trendsH < 180)
+        trendsH := 180
+    Gui, Add, Picture, % "x" . COCKPIT_TAB_MARGIN_X . " y10 w" . lvInnerW . " h" . trendsH . " vTrendsPic hwndhTrendsPic +0x4E"
+    g_trendsPicHwnd := hTrendsPic
+
     Gui, Tab
-    Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
+    Gui, Font, s9 c%THEME_TEXT% Bold, %THEME_FONT%
 
     GUI_H := tabTopY + tabOuter + 10
     g_cockpitLastInstLayoutN := instancesConfigured
     Cockpit_DisableMainWindowMaximize(hCockpit)
     Ui_ApplyDarkTheme("Cockpit")
-    Ui_SetButtonAccent("Cockpit", "btnCardDb", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+    Ui_SetButtonAccent("Cockpit", "btnActStop", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+    if (g_controlsOpen)
+        Ui_SetButtonAccent("Cockpit", "btnControls", 0x1A2E44, 0x223B57, 0x142436, 0x3B6EA5, 0x4CC9F0)
+    Cockpit_AddNativeTooltip(hCockpit, hBtnControls, "Instance controls")
+    Cockpit_AddNativeTooltip(hCockpit, hBtnCols, "Customize columns")
     Cockpit_StyleListView(hLv)
+    g_mainEnabledCur := (botConfig.get("runMain") + 0) ? 1 : 0
+    Cockpit_SyncActionBarVisibility(true)
+    Cockpit_UpdateActionBarState()
+}
+
+Cockpit_LayoutActionBar(abLeft, abSepY, lvInnerW) {
+    global g_mainEnabledCur
+    tgtW := 54
+    tgtGap := 4
+    divPad := 8
+    divW := 1
+    btnGap := 5
+    btnH := 24
+    tgtCount := g_mainEnabledCur ? 3 : 2
+    tgtTotalW := tgtW * tgtCount + tgtGap * (tgtCount - 1)
+    fixedW := tgtTotalW + (divPad + divW + divPad) + 4 * btnGap
+    btnW := Floor((lvInnerW - fixedW) / 5)
+    if (btnW < 90)
+        btnW := 90
+
+    rowY := abSepY + 8
+    divH := 22
+
+    GuiControl, Cockpit:Move, ActionBarSep, % "x" . abLeft . " y" . abSepY . " w" . lvInnerW
+
+    x := abLeft
+    GuiControl, Cockpit:Move, btnTargetInst, % "x" . x . " y" . rowY . " w" . tgtW . " h" . btnH
+    x += tgtW + tgtGap
+    GuiControl, Cockpit:Move, btnTargetAll, % "x" . x . " y" . rowY . " w" . tgtW . " h" . btnH
+    if (g_mainEnabledCur) {
+        x += tgtW + tgtGap
+        GuiControl, Cockpit:Move, btnTargetMain, % "x" . x . " y" . rowY . " w" . tgtW . " h" . btnH
+    }
+    x += tgtW + divPad
+
+    GuiControl, Cockpit:Move, ActionBarDiv1, % "x" . x . " y" . (rowY + 1) . " w" . divW . " h" . divH
+    x += divW + divPad
+
+    GuiControl, Cockpit:Move, btnActStart, % "x" . x . " y" . rowY . " w" . btnW . " h" . btnH
+    x += btnW + btnGap
+    GuiControl, Cockpit:Move, btnActPause, % "x" . x . " y" . rowY . " w" . btnW . " h" . btnH
+    x += btnW + btnGap
+    GuiControl, Cockpit:Move, btnActReload, % "x" . x . " y" . rowY . " w" . btnW . " h" . btnH
+    x += btnW + btnGap
+    GuiControl, Cockpit:Move, btnActReloadAfter, % "x" . x . " y" . rowY . " w" . btnW . " h" . btnH
+    x += btnW + btnGap
+    GuiControl, Cockpit:Move, btnActStop, % "x" . x . " y" . rowY . " w" . btnW . " h" . btnH
 }
 
 ;-------------------------------------------------------------------------------
@@ -441,7 +544,8 @@ Cockpit_ListViewGetHeaderAndItemHeight(hLv, ByRef hdrH, ByRef itemH) {
 
 Cockpit_MeasureLvHeight(hLv, lvRows) {
     Cockpit_ListViewGetHeaderAndItemHeight(hLv, hdrH, itemH)
-    return hdrH + lvRows * itemH + 4
+    scale := A_ScreenDPI / 96.0
+    return Round((hdrH + lvRows * itemH + 4) / scale)
 }
 
 Cockpit_StyleListView(hLv) {
@@ -450,10 +554,38 @@ Cockpit_StyleListView(hLv) {
     exMask := LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER
     SendMessage, 0x1036, %exMask%, %exMask%, , ahk_id %hLv%
     SendMessage, 0x1003, 1, 0, , ahk_id %hLv%
-    SendMessage, 0x1003, 2, 0, , ahk_id %hLv%
+    ; Preserve LVSIL_STATE on ListViews that use LVS_EX_CHECKBOXES (0x4).
+    SendMessage, 0x1037, 0, 0, , ahk_id %hLv% ; LVM_GETEXTENDEDLISTVIEWSTYLE
+    if (!(ErrorLevel & 0x4))
+        SendMessage, 0x1003, 2, 0, , ahk_id %hLv%
     SendMessage, 0x1001, 0, 0x1B1715,, ahk_id %hLv%
     SendMessage, 0x1024, 0, 0xF2F4F5,, ahk_id %hLv%
     SendMessage, 0x1026, 0, 0x1B1715,, ahk_id %hLv%
+}
+
+Cockpit_AddNativeTooltip(hOwner, hCtrl, text) {
+    static hTT := 0
+    if (!hCtrl)
+        return
+    if (!hTT || !DllCall("IsWindow", "Ptr", hTT)) {
+        hTT := DllCall("CreateWindowExW", "UInt", 0x8, "WStr", "tooltips_class32", "Ptr", 0
+            , "UInt", 0x80000003, "Int", 0, "Int", 0, "Int", 0, "Int", 0
+            , "Ptr", hOwner, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr")
+        if (!hTT)
+            return
+        if (IsFunc("Ui_AllowDarkWindow"))
+            Func("Ui_AllowDarkWindow").Call(hTT)
+        DllCall("uxtheme\SetWindowTheme", "Ptr", hTT, "WStr", "DarkMode_Explorer", "Ptr", 0)
+        DllCall("SendMessageW", "Ptr", hTT, "UInt", 0x0418, "UPtr", 0, "Ptr", 320, "Ptr") ; TTM_SETMAXTIPWIDTH
+    }
+    tiSize := (A_PtrSize = 8) ? 72 : 48
+    VarSetCapacity(ti, tiSize, 0)
+    NumPut(tiSize, ti, 0, "UInt")
+    NumPut(0x11, ti, 4, "UInt") ; TTF_IDISHWND | TTF_SUBCLASS
+    NumPut(hOwner, ti, 8, "Ptr")
+    NumPut(hCtrl, ti, 8 + A_PtrSize, "UPtr")
+    NumPut(&text, ti, (A_PtrSize = 8) ? 48 : 36, "Ptr")
+    DllCall("SendMessageW", "Ptr", hTT, "UInt", 0x0432, "UPtr", 0, "Ptr", &ti, "Ptr") ; TTM_ADDTOOLW
 }
 
 ;-------------------------------------------------------------------------------
@@ -507,6 +639,8 @@ Return
 
 ; User switched main tab: defer content refresh so SysTabControl32 can finish painting first.
 Cockpit_MainTab:
+    Cockpit_PollMainTab()
+    Cockpit_SyncActionBarVisibility(true)
     SetTimer, Cockpit_AfterMainTab, -95
 Return
 
@@ -517,6 +651,7 @@ Return
 
 Cockpit_PollMainTab() {
     global g_ageStandalone, g_cockpitMainTabIdx
+    prof := Prof_Scope(A_ThisFunc)
     if (g_ageStandalone)
         return
     Gui, Cockpit:Default
@@ -527,12 +662,15 @@ Cockpit_PollMainTab() {
     ; Tab2 (no AltSubmit) returns the caption, not +0 index; numeric index gates cheap tab-specific UI work.
     if (tabName = "Recent events")
         g_cockpitMainTabIdx := 2
+    else if (tabName = "Trends")
+        g_cockpitMainTabIdx := 3
     else
         g_cockpitMainTabIdx := 1
 }
 
 Cockpit_RefreshBody(skipHeader := false) {
     global g_cockpitStartEpoch, g_ageStandalone
+    prof := Prof_Scope(A_ThisFunc)
     Gui, Cockpit:Default
     Cockpit_PollMainTab()
     state := CockpitState_Read()
@@ -569,6 +707,7 @@ Cockpit_RefreshBody(skipHeader := false) {
         Cockpit_RenderHeader(state, stale)
     Cockpit_RenderInstances(state)
     Cockpit_RenderEvents(state)
+    Cockpit_RenderTrends(state)
 }
 
 Cockpit_ShouldAutoCloseOnAllDead(state) {
@@ -577,9 +716,13 @@ Cockpit_ShouldAutoCloseOnAllDead(state) {
     g := state["Global"]
     configured := g.HasKey("instancesConfigured") ? (g["instancesConfigured"] + 0) : 0
     dead := g.HasKey("instancesDead") ? (g["instancesDead"] + 0) : 0
-    if (configured <= 0)
+    if (configured <= 0 || dead < configured)
         return false
-    return (dead >= configured)
+    if ((g["mainEnabled"] + 0) && IsObject(state["Main"]) && state["Main"].HasKey("status") && state["Main"]["status"] != "dead")
+        return false
+    if (Agg_IsMainScriptAlive())
+        return false
+    return true
 }
 
 ;===============================================================================
@@ -588,6 +731,7 @@ Cockpit_ShouldAutoCloseOnAllDead(state) {
 Cockpit_RenderHeader(state, stale := false) {
     global THEME_TEXT, THEME_MUTED, THEME_ACCENT, THEME_SUCCESS, THEME_WARN, THEME_DANGER
         , g_cockpitStartEpoch
+    prof := Prof_Scope(A_ThisFunc)
     g := state["Global"]
     e := state["Eta"]
     q := state["Queues"]
@@ -648,8 +792,27 @@ Cockpit_RenderHeader(state, stale := false) {
         rph := 0
     }
     GuiControl, Cockpit:, lblPaceVal, % (rph > 0 ? (rph . " injects/hour") : "-")
-    GuiControl, Cockpit:, lblAvgVal,  % (avg > 0 ? Metrics_FormatDurationMS(avg) : "-")
+    GuiControl, Cockpit:, lblAvgVal, % (avg > 0 ? Metrics_FormatDurationMS(avg) : "-")
     GuiControl, Cockpit:, lblRunsVal, % runs . " completed this session"
+
+    global g_mainEnabledCur, g_mainStatusCur, g_instStatusById, GUI_W, GUI_H
+    prevMainEnabled := g_mainEnabledCur
+    g_mainEnabledCur := (g["mainEnabled"] + 0) ? 1 : 0
+    if (g_mainEnabledCur != prevMainEnabled) {
+        instCfg := botConfig.get("Instances") + 0
+        if (instCfg <= 0)
+            instCfg := 1
+        Cockpit_Relayout(GUI_W, GUI_H, instCfg)
+        Cockpit_SyncActionBarVisibility(true)
+    }
+    g_mainStatusCur := mainStatusL
+    g_instStatusById := {}
+    for _, instObj in state["Instances"] {
+        iId := instObj.HasKey("instanceId") ? (instObj["instanceId"] + 0) : 0
+        if (iId > 0)
+            g_instStatusById[iId] := Cockpit_ToLower(instObj.HasKey("status") ? instObj["status"] : "")
+    }
+    Cockpit_UpdateActionBarState()
 
     ; ---- Session ----
     nowEpoch := CockpitState_NowEpoch()
@@ -715,7 +878,8 @@ Cockpit_RenderHeader(state, stale := false) {
 ;===============================================================================
 Cockpit_RenderInstances(state) {
     global g_lastLvRowSigs, g_rowMetaByRow, g_lvSortKey, g_lvSortDir, g_lvColOrder
-        , g_cockpitMainTabIdx
+        , g_cockpitMainTabIdx, g_selectedInstId, g_lvSelectingRow
+    prof := Prof_Scope(A_ThisFunc)
 
     ; ListView repaint is costly; defer row/column churn while Recent events tab is visible.
     if (g_cockpitMainTabIdx != 1)
@@ -815,6 +979,16 @@ Cockpit_RenderInstances(state) {
             vals := Cockpit_LvValuesFromRow(r)
             LV_Add("", vals*)
         }
+        if (g_selectedInstId > 0) {
+            g_lvSelectingRow := true
+            Loop, % g_rowMetaByRow.Length() {
+                if (g_rowMetaByRow[A_Index].instanceId + 0 = g_selectedInstId) {
+                    LV_Modify(A_Index, "Select Focus")
+                    break
+                }
+            }
+            g_lvSelectingRow := false
+        }
         GuiControl, +Redraw, InstancesLv
     } else {
         Loop, % rows.Length() {
@@ -823,6 +997,21 @@ Cockpit_RenderInstances(state) {
             r := rows[A_Index]
             vals := Cockpit_LvValuesFromRow(r)
             LV_Modify(A_Index, "", vals*)
+        }
+        if (g_selectedInstId > 0) {
+            curSelRow := LV_GetNext(0, "F")
+            curSelId := (curSelRow > 0 && g_rowMetaByRow.HasKey(curSelRow)) ? (g_rowMetaByRow[curSelRow].instanceId + 0) : 0
+            if (curSelId != g_selectedInstId) {
+                g_lvSelectingRow := true
+                Loop, % g_rowMetaByRow.Length() {
+                    if (g_rowMetaByRow[A_Index].instanceId + 0 = g_selectedInstId) {
+                        LV_Modify(0, "-Select -Focus")
+                        LV_Modify(A_Index, "Select Focus")
+                        break
+                    }
+                }
+                g_lvSelectingRow := false
+            }
         }
     }
 
@@ -1075,6 +1264,8 @@ Cockpit_EventTypeBucket(level, scope, inst) {
             return "Instance ?"
         return "Instance " . n
     }
+    if (scope = "main")
+        return "Main"
     if (scope = "global")
         return (level = "warn") ? "Warnings" : "System"
     return "-"
@@ -1095,6 +1286,7 @@ Cockpit_PadFixed(field, width) {
 ;===============================================================================
 Cockpit_RenderEvents(state) {
     global g_eventFilter, g_lastEventsText, g_cockpitMainTabIdx
+    prof := Prof_Scope(A_ThisFunc)
 
     evtShowCtl := g_cockpitMainTabIdx = 2
     events := state["Events"]
@@ -1180,7 +1372,7 @@ Cockpit_EventMatchesFilter(level, scope, inst, cat) {
     if (f = "Warnings")
         return (level = "warn")
     if (f = "System")
-        return (scope = "global")
+        return (scope = "global" || scope = "main")
     if (RegExMatch(f, "^Instance (\d+)$", m))
         return (scope = "inst" && (inst + 0) = (m1 + 0))
     return true
@@ -1197,6 +1389,23 @@ Cockpit_LoadEventFilter() {
 Cockpit_SaveEventFilter(filter) {
     ini := Cockpit_UIIniPath()
     IniWrite, %filter%, %ini%, Events, Filter
+}
+
+Cockpit_LoadControlsOpen() {
+    ini := Cockpit_UIIniPath()
+    IniRead, v, %ini%, UI, ControlsOpen, 0
+    return (v != "ERROR" && (v + 0) = 1) ? 1 : 0
+}
+
+Cockpit_SaveControlsOpen(isOpen) {
+    ini := Cockpit_UIIniPath()
+    val := isOpen ? 1 : 0
+    IniWrite, %val%, %ini%, UI, ControlsOpen
+}
+
+Cockpit_EffectiveActionBarH() {
+    global g_controlsOpen, COCKPIT_ACTION_BAR_OPEN_H
+    return g_controlsOpen ? COCKPIT_ACTION_BAR_OPEN_H : 0
 }
 
 Cockpit_GpFoundColumnEligible() {
@@ -1402,7 +1611,13 @@ Cockpit_ApplyColumnsToListView(forceRecompute := false) {
     meta := Cockpit_GetColumnMeta()
     visibleCols := []
     GuiControlGet, lvPos, Cockpit:Pos, InstancesLv
-    targetW := lvPosW - 4
+    VarSetCapacity(rcLv, 16, 0)
+    if (DllCall("GetClientRect", "Ptr", LV_HWND, "Ptr", &rcLv)) {
+        clientW := NumGet(rcLv, 8, "Int") - NumGet(rcLv, 0, "Int")
+        targetW := (clientW > 0) ? Round(clientW * 96 / A_ScreenDPI) : (lvPosW - 2)
+    } else {
+        targetW := lvPosW - 2
+    }
     if (targetW <= 0)
         targetW := g_cockpitW - 24
     if (targetW < 120)
@@ -1429,7 +1644,7 @@ Cockpit_ApplyColumnsToListView(forceRecompute := false) {
             } else {
                 if (hasRows) {
                     LV_ModifyCol(idx, "AutoHdr Center", colTitle)
-                    natW := Cockpit_GetLvColumnWidth(LV_HWND, idx)
+                    natW := Round(Cockpit_GetLvColumnWidth(LV_HWND, idx) * 96 / A_ScreenDPI)
                 } else {
                     natW := meta[key].width + 0
                 }
@@ -1449,6 +1664,7 @@ Cockpit_ApplyColumnsToListView(forceRecompute := false) {
             c := visibleCols[A_Index]
             LV_ModifyCol(c.idx, c.w . " Center", c.title)
         }
+        Cockpit_SnapLastVisibleColToClientRight(LV_HWND, visibleCols)
         g_lvLastAppliedLayoutSig := sig
         return
     }
@@ -1628,6 +1844,7 @@ Cockpit_ApplyColumnsToListView(forceRecompute := false) {
         c := visibleCols[A_Index]
         LV_ModifyCol(c.idx, c.w . " Center", c.title)
     }
+    Cockpit_SnapLastVisibleColToClientRight(LV_HWND, visibleCols)
     g_lvColWidths := {}
     Loop, % visCount {
         c := visibleCols[A_Index]
@@ -1670,6 +1887,25 @@ Cockpit_GetLvColumnWidth(hLv, colIndex) {
     return w
 }
 
+Cockpit_SnapLastVisibleColToClientRight(hLv, visibleCols) {
+    if (!hLv || !IsObject(visibleCols) || visibleCols.Length() <= 0)
+        return
+    VarSetCapacity(rcClient, 16, 0)
+    if (!DllCall("GetClientRect", "Ptr", hLv, "Ptr", &rcClient))
+        return
+    clientW := NumGet(rcClient, 8, "Int") - NumGet(rcClient, 0, "Int")
+    if (clientW <= 0)
+        return
+    visCount := visibleCols.Length()
+    sumOther := 0
+    Loop, % (visCount - 1)
+        sumOther += Cockpit_GetLvColumnWidth(hLv, visibleCols[A_Index].idx)
+    lastCol := visibleCols[visCount]
+    remPx := clientW - sumOther
+    if (remPx >= 24)
+        SendMessage, 0x101E, % (lastCol.idx - 1), % remPx, , ahk_id %hLv%
+}
+
 Cockpit_ArrayHasValue(arr, value) {
     for _, v in arr {
         if (v = value)
@@ -1706,7 +1942,9 @@ Cockpit_ColsEnsureGui() {
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, ListView, x12 y48 w236 h214 vColsLv gCockpit_OnColsLv hwndhColsLv Checked -Multi AltSubmit -Hdr -E0x200 +Border Background15171B cF2F4F5, Column
     COLS_LV_HWND := hColsLv
-    LV_ModifyCol(1, "214 Left")
+    VarSetCapacity(rcCols, 16, 0)
+    col1W := (DllCall("GetClientRect", "Ptr", hColsLv, "Ptr", &rcCols) && NumGet(rcCols, 8, "Int") > 0) ? NumGet(rcCols, 8, "Int") : 234
+    SendMessage, 0x101E, 0, %col1W%, , ahk_id %hColsLv%
     Gui, Add, Button, x258 y48 w110 h24 gCockpit_ColsMoveUp, Move up
     Gui, Add, Button, x258 y78 w110 h24 gCockpit_ColsMoveDown, Move down
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
@@ -1733,7 +1971,7 @@ Cockpit_ColsEditorResetFromCurrent() {
 }
 
 Cockpit_ColsEditorRefreshList() {
-    global g_lvColsEditorOrder, g_lvColsEditorVisible, g_lvColsEditorSel
+    global g_lvColsEditorOrder, g_lvColsEditorVisible, g_lvColsEditorSel, g_lvColsRefreshing
     meta := Cockpit_GetColumnMeta()
     maxIdx := g_lvColsEditorOrder.Length()
     if (maxIdx <= 0)
@@ -1742,6 +1980,7 @@ Cockpit_ColsEditorRefreshList() {
         g_lvColsEditorSel := 1
     if (g_lvColsEditorSel > maxIdx)
         g_lvColsEditorSel := maxIdx
+    g_lvColsRefreshing := true
     Gui, CockpitCols:Default
     GuiControl, -Redraw, ColsLv
     LV_Delete()
@@ -1753,6 +1992,7 @@ Cockpit_ColsEditorRefreshList() {
     }
     LV_Modify(g_lvColsEditorSel, "Select Focus Vis")
     GuiControl, +Redraw, ColsLv
+    g_lvColsRefreshing := false
 }
 
 Cockpit_ColsCheckedCount() {
@@ -1930,7 +2170,9 @@ Cockpit_RenderStartupPlaceholders(state) {
 }
 
 Cockpit_OnInstancesLv:
-    global g_lvSortKey, g_lvSortDir, g_contextRow, g_lvColOrder, g_lvColVisible
+    global g_lvSortKey, g_lvSortDir, g_contextRow, g_lvColOrder, g_lvColVisible, g_lvSelectingRow
+    if (g_lvSelectingRow)
+        return
     if (A_GuiEvent = "ColClick") {
         col := A_EventInfo + 0
         if (col <= 0)
@@ -1959,12 +2201,18 @@ Cockpit_OnInstancesLv:
             g_contextRow := 0
             return
         }
-        Gui, Cockpit:Default
         g_contextRow := row
-        Menu, CockpitRowMenu, Show
+        if (g_rowMetaByRow.HasKey(row)) {
+            g_selectedInstId := g_rowMetaByRow[row].instanceId + 0
+            if (g_selectedInstId > 0)
+                g_ctrlTarget := "inst"
+        }
+        Cockpit_UpdateActionBarState()
         return
     }
     if (A_GuiEvent = "Normal" || A_GuiEvent = "I" || A_GuiEvent = "DoubleClick") {
+        if (A_GuiEvent = "I" && !InStr(ErrorLevel, "S", true))
+            return
         Gui, Cockpit:Default
         Gui, ListView, InstancesLv
         row := A_EventInfo + 0
@@ -1973,8 +2221,15 @@ Cockpit_OnInstancesLv:
             if (!row)
                 row := LV_GetNext(0)
         }
-        if (row > 0)
+        if (row > 0) {
             g_contextRow := row
+            if (g_rowMetaByRow.HasKey(row)) {
+                g_selectedInstId := g_rowMetaByRow[row].instanceId + 0
+                if (g_selectedInstId > 0)
+                    g_ctrlTarget := "inst"
+            }
+            Cockpit_UpdateActionBarState()
+        }
         return
     }
 return
@@ -2018,11 +2273,14 @@ Cockpit_OpenColumns:
 return
 
 Cockpit_OnColsLv:
-    global g_lvColsEditorSel, g_lvColsEditorOrder, g_lvColsEditorVisible
+    global g_lvColsEditorSel, g_lvColsEditorOrder, g_lvColsEditorVisible, g_lvColsRefreshing
+    if (g_lvColsRefreshing)
+        return
     row := A_EventInfo + 0
     if (row <= 0 || row > g_lvColsEditorOrder.Length())
         return
-    g_lvColsEditorSel := row
+    if (A_GuiEvent = "Normal" || (A_GuiEvent = "I" && InStr(ErrorLevel, "S", true)))
+        g_lvColsEditorSel := row
     if (A_GuiEvent = "I" && InStr(ErrorLevel, "C")) {
         key := g_lvColsEditorOrder[row]
         isChecked := Cockpit_ColsLvRowChecked(row)
@@ -2061,7 +2319,7 @@ return
 
 Cockpit_ColsApply:
     global g_lvColOrder, g_lvColVisible, g_lvColsEditorOrder, g_lvColsEditorVisible
-        , g_lvSortKey, g_lvSortDir, g_lastLvRowSigs
+        , g_lvSortKey, g_lvSortDir, g_lastLvRowSigs, g_cockpitMainTabIdx
     g_lvColOrder := ["id"]
     for _, key in g_lvColsEditorOrder
         g_lvColOrder.Push(key)
@@ -2078,8 +2336,10 @@ Cockpit_ColsApply:
     Cockpit_SaveColumnsPrefs()
     Cockpit_ClearColumnsWidthCache()
     g_lastLvRowSigs := []
-    Cockpit_ApplyColumnsToListView(true)
-    Cockpit_RefreshBody()
+    if (g_cockpitMainTabIdx = 1)
+        Cockpit_RefreshBody()
+    else
+        Cockpit_ApplyColumnsToListView(true)
     botConfig.loadSettingsToConfig("ALL")
     Gui, CockpitCols:Hide
 return
@@ -2168,6 +2428,883 @@ return
 
 Cockpit_MenuOpenAccountMetadata:
     Cockpit_OpenSelectedAccountMetadata()
+return
+
+Cockpit_FindInstanceScriptHwnd(targetName) {
+    prevDHW := A_DetectHiddenWindows
+    prevTMM := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    hwnd := WinExist("\Scripts\" . targetName . ".ahk - AutoHotkey ahk_class AutoHotkey")
+    SetTitleMatchMode, %prevTMM%
+    DetectHiddenWindows, %prevDHW%
+    return hwnd ? hwnd : 0
+}
+
+Cockpit_SendRemoteControl(targetName, msgId, wParam := 0, actionLabel := "") {
+    global g_pendingReloadAfter, g_pendingStopAfter
+    hwnd := Cockpit_FindInstanceScriptHwnd(targetName)
+    if (!hwnd)
+        return false
+    prevDHW := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+    PostMessage, %msgId%, %wParam%, 0,, ahk_id %hwnd%
+    postErr := ErrorLevel
+    DetectHiddenWindows, %prevDHW%
+    if (postErr)
+        return false
+    pKey := (targetName = "Main") ? "Main" : (targetName + 0)
+    if (!IsObject(g_pendingReloadAfter))
+        g_pendingReloadAfter := {}
+    if (!IsObject(g_pendingStopAfter))
+        g_pendingStopAfter := {}
+    if (msgId = 0x504) {
+        g_pendingReloadAfter[pKey] := hwnd
+    } else if (msgId = 0x500) {
+        g_pendingStopAfter[pKey] := hwnd
+    } else if (msgId = 0x502 || msgId = 0x503) {
+        if (g_pendingReloadAfter.HasKey(pKey))
+            g_pendingReloadAfter.Delete(pKey)
+        if (g_pendingStopAfter.HasKey(pKey))
+            g_pendingStopAfter.Delete(pKey)
+    }
+    scope := (targetName = "Main") ? "main" : "inst"
+    instId := (targetName = "Main") ? 0 : (targetName + 0)
+    lbl := (targetName = "Main") ? "Main" : ("Instance " . targetName)
+    Agg_EmitEvent("info", scope, instId, "remote", "Remote " . actionLabel . " sent to " . lbl)
+    return true
+}
+
+Cockpit_PrunePendingSignals() {
+    global g_pendingReloadAfter, g_pendingStopAfter
+    if (!IsObject(g_pendingReloadAfter))
+        g_pendingReloadAfter := {}
+    if (!IsObject(g_pendingStopAfter))
+        g_pendingStopAfter := {}
+    staleReload := []
+    for pKey, oldHwnd in g_pendingReloadAfter {
+        curHwnd := Cockpit_FindInstanceScriptHwnd(pKey)
+        if (!curHwnd || curHwnd != oldHwnd)
+            staleReload.Push(pKey)
+    }
+    for _, pKey in staleReload
+        g_pendingReloadAfter.Delete(pKey)
+    staleStop := []
+    for pKey, oldHwnd in g_pendingStopAfter {
+        curHwnd := Cockpit_FindInstanceScriptHwnd(pKey)
+        if (!curHwnd || curHwnd != oldHwnd)
+            staleStop.Push(pKey)
+    }
+    for _, pKey in staleStop
+        g_pendingStopAfter.Delete(pKey)
+}
+
+Cockpit_OnExitCleanup() {
+    global g_trendsPrevHbm, g_cockpitGdipToken
+    if (g_trendsPrevHbm) {
+        DllCall("DeleteObject", "Ptr", g_trendsPrevHbm)
+        g_trendsPrevHbm := 0
+    }
+    if (g_cockpitGdipToken) {
+        Gdip_Shutdown(g_cockpitGdipToken)
+        g_cockpitGdipToken := 0
+    }
+}
+
+Cockpit_RenderTrends(state) {
+    global g_cockpitMainTabIdx, g_trendsPicHwnd, g_trendsPrevHbm, g_trendsLastSig
+    if (g_cockpitMainTabIdx != 3 || !g_trendsPicHwnd)
+        return
+    t := state["Throughput"]
+    paceCsv := t.HasKey("trendInjPerHour_6h") ? t["trendInjPerHour_6h"] : ""
+    avgCsv := t.HasKey("trendAvgRunSec_6h") ? t["trendAvgRunSec_6h"] : ""
+    stkCsv := t.HasKey("trendStuckRate_6h") ? t["trendStuckRate_6h"] : ""
+    runs := t.HasKey("runsCompletedSession") ? (t["runsCompletedSession"] + 0) : 0
+    rph := (runs > 0 && t.HasKey("runsPerHourGlobal")) ? (t["runsPerHourGlobal"] + 0) : 0
+    avg := (runs > 0 && t.HasKey("avgRunSecondsSession")) ? (t["avgRunSecondsSession"] + 0) : 0
+    VarSetCapacity(rcTr, 16, 0)
+    if (DllCall("GetClientRect", "Ptr", g_trendsPicHwnd, "Ptr", &rcTr)) {
+        trW := NumGet(rcTr, 8, "Int")
+        trH := NumGet(rcTr, 12, "Int")
+    } else {
+        trW := 0
+        trH := 0
+    }
+    w := (trW > 100) ? trW : 802
+    h := (trH > 80) ? trH : 204
+    sig := w . "x" . h . "|" . A_Hour . ":" . A_Min . "|" . rph . "|" . avg . "|" . paceCsv . "|" . avgCsv . "|" . stkCsv
+    if (sig = g_trendsLastSig && g_trendsPrevHbm)
+        return
+    if (CockpitTrends_RenderToPicture(g_trendsPicHwnd, w, h, paceCsv, avgCsv, stkCsv, rph, avg, g_trendsPrevHbm))
+        g_trendsLastSig := sig
+}
+
+Cockpit_SyncActionBarVisibility(force := false) {
+    global g_controlsOpen, g_cockpitMainTabIdx, g_mainEnabledCur
+    static lastShowBar := -1, lastShowMain := -1
+
+    showBar := (g_controlsOpen && g_cockpitMainTabIdx = 1) ? 1 : 0
+    showMain := (showBar && g_mainEnabledCur) ? 1 : 0
+    if (force || showBar != lastShowBar) {
+        lastShowBar := showBar
+        cmd := showBar ? "Show" : "Hide"
+        GuiControl, Cockpit:%cmd%, ActionBarSep
+        GuiControl, Cockpit:%cmd%, btnTargetInst
+        GuiControl, Cockpit:%cmd%, btnTargetAll
+        GuiControl, Cockpit:%cmd%, ActionBarDiv1
+        GuiControl, Cockpit:%cmd%, btnActStart
+        GuiControl, Cockpit:%cmd%, btnActPause
+        GuiControl, Cockpit:%cmd%, btnActReload
+        GuiControl, Cockpit:%cmd%, btnActReloadAfter
+        GuiControl, Cockpit:%cmd%, btnActStop
+    }
+    if (force || showMain != lastShowMain) {
+        lastShowMain := showMain
+        mainCmd := showMain ? "Show" : "Hide"
+        GuiControl, Cockpit:%mainCmd%, btnTargetMain
+    }
+}
+
+Cockpit_CalcWindowHeightForInstN(instN) {
+    global LV_HWND, g_cockpitMinTabInner, COCKPIT_TAB_STRIP, g_cockpitTabTopY
+    if (instN <= 0)
+        instN := 1
+    lvHeight := LV_HWND ? Cockpit_MeasureLvHeight(LV_HWND, instN) : 200
+    innerH := lvHeight + 16 + Cockpit_EffectiveActionBarH()
+    if (innerH < g_cockpitMinTabInner)
+        innerH := g_cockpitMinTabInner
+    if (innerH < 226)
+        innerH := 226
+    tabOuter := innerH + COCKPIT_TAB_STRIP
+    return g_cockpitTabTopY + tabOuter + 10
+}
+
+Cockpit_ToggleControlsBar:
+    g_controlsOpen := g_controlsOpen ? 0 : 1
+    Cockpit_SaveControlsOpen(g_controlsOpen)
+    if (g_controlsOpen)
+        Ui_SetButtonAccent("Cockpit", "btnControls", 0x1A2E44, 0x223B57, 0x142436, 0x3B6EA5, 0x4CC9F0)
+    else
+        Ui_ClearButtonAccent("Cockpit", "btnControls")
+    switchedTab := false
+    if (g_controlsOpen && g_cockpitMainTabIdx != 1) {
+        GuiControl, Cockpit:Choose, txMainTabs, 1
+        g_cockpitMainTabIdx := 1
+        switchedTab := true
+    }
+    instN := botConfig.get("Instances") + 0
+    if (instN <= 0)
+        instN := 1
+    GUI_H := Cockpit_CalcWindowHeightForInstN(instN)
+    Gui, Cockpit:Show, NoActivate h%GUI_H%
+    Cockpit_Relayout(GUI_W, GUI_H, instN)
+    Cockpit_SyncActionBarVisibility(true)
+    Cockpit_UpdateActionBarState()
+    if (switchedTab)
+        Cockpit_RefreshBody(true)
+return
+
+Cockpit_IsActionButtonFlashing(ctrlVar) {
+    global g_actBtnFlash
+    if (!IsObject(g_actBtnFlash) || !g_actBtnFlash.HasKey(ctrlVar))
+        return false
+    return (A_TickCount < g_actBtnFlash[ctrlVar].until)
+}
+
+Cockpit_FlashActionButton(ctrlVar, label, tone := "ok", durationMs := 1500, refreshMs := 350) {
+    global g_actBtnFlash, hCockpit
+    if (!IsObject(g_actBtnFlash))
+        g_actBtnFlash := {}
+    g_actBtnFlash[ctrlVar] := {until: A_TickCount + durationMs}
+    GuiControl, Cockpit:, %ctrlVar%, %label%
+    if (tone = "ok")
+        Ui_SetButtonAccent("Cockpit", ctrlVar, 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+    else if (tone = "info")
+        Ui_SetButtonAccent("Cockpit", ctrlVar, 0x163854, 0x1D4A6E, 0x112B42, 0x2E74AD, 0x4CC9F0)
+    else if (tone = "warn")
+        Ui_SetButtonAccent("Cockpit", ctrlVar, 0x5C3A10, 0x754A14, 0x452B0C, 0xB87620, 0xF59E0B)
+    else if (tone = "danger")
+        Ui_SetButtonAccent("Cockpit", ctrlVar, 0x5E1F2A, 0x782836, 0x471720, 0xB54255, 0xEF476F)
+    else if (tone = "fail")
+        Ui_SetButtonAccent("Cockpit", ctrlVar, 0x3A2024, 0x4A292E, 0x2E191C, 0x7A424B, 0xA85B68)
+    if (hCockpit)
+        DllCall("UpdateWindow", "Ptr", hCockpit)
+    soonest := durationMs
+    for _, entry in g_actBtnFlash {
+        rem := entry.until - A_TickCount
+        if (rem < soonest)
+            soonest := rem
+    }
+    if (soonest < 100)
+        soonest := 100
+    SetTimer, Cockpit_ClearExpiredButtonFlashes, % -soonest
+    if (refreshMs > 0)
+        SetTimer, Cockpit_Refresh, % -refreshMs
+}
+
+Cockpit_RestoreActionButtonVisual(ctrlVar) {
+    if (ctrlVar = "btnActStart") {
+        GuiControl, Cockpit:, btnActStart, Start
+    } else if (ctrlVar = "btnActPause") {
+        GuiControl, Cockpit:, btnActPause, Pause
+    } else if (ctrlVar = "btnActReload") {
+        GuiControl, Cockpit:, btnActReload, Reload
+        Ui_ClearButtonAccent("Cockpit", "btnActReload")
+    }
+}
+
+Cockpit_ClearAllButtonFlashes() {
+    global g_actBtnFlash
+    SetTimer, Cockpit_ClearExpiredButtonFlashes, Off
+    if (!IsObject(g_actBtnFlash) || g_actBtnFlash.Count() = 0)
+        return
+    toRestore := []
+    for ctrlVar in g_actBtnFlash
+        toRestore.Push(ctrlVar)
+    g_actBtnFlash := {}
+    for _, ctrlVar in toRestore
+        Cockpit_RestoreActionButtonVisual(ctrlVar)
+    Cockpit_UpdateActionBarState(true)
+}
+
+Cockpit_UpdateActionBarState(forceSync := false) {
+    global botConfig, g_selectedInstId, g_instStatusById, g_mainEnabledCur, g_mainStatusCur, g_allPausedCur, g_ctrlTarget, g_pendingReloadAfter, g_pendingStopAfter
+    static lastActiveTgt := "", lastActPaused := -1, lastSelLbl := "", lastStartEnabled := -1, lastReloadSig := "", lastStopSig := ""
+    if (forceSync) {
+        lastStartEnabled := -1
+        lastActPaused := -1
+        lastReloadSig := ""
+        lastStopSig := ""
+    }
+
+    if (g_ctrlTarget = "main" && !g_mainEnabledCur)
+        g_ctrlTarget := "all"
+    if (g_ctrlTarget != "inst" && g_ctrlTarget != "all" && g_ctrlTarget != "main")
+        g_ctrlTarget := "all"
+
+    selId := g_selectedInstId + 0
+    selStatus := (selId > 0 && g_instStatusById.HasKey(selId)) ? g_instStatusById[selId] : ""
+    selLbl := (selId > 0) ? ("Inst " . selId) : "Inst -"
+    if (selLbl != lastSelLbl) {
+        lastSelLbl := selLbl
+        GuiControl, Cockpit:, btnTargetInst, %selLbl%
+    }
+
+    if (g_ctrlTarget != lastActiveTgt) {
+        lastActiveTgt := g_ctrlTarget
+        if (g_ctrlTarget = "inst")
+            Ui_SetButtonAccent("Cockpit", "btnTargetInst", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+        else
+            Ui_ClearButtonAccent("Cockpit", "btnTargetInst")
+        if (g_ctrlTarget = "all")
+            Ui_SetButtonAccent("Cockpit", "btnTargetAll", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+        else
+            Ui_ClearButtonAccent("Cockpit", "btnTargetAll")
+        if (g_ctrlTarget = "main")
+            Ui_SetButtonAccent("Cockpit", "btnTargetMain", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+        else
+            Ui_ClearButtonAccent("Cockpit", "btnTargetMain")
+    }
+
+    instancesConfigured := Max(1, botConfig.get("Instances") + 0)
+    liveCount := 0
+    deadCount := 0
+    pausedCount := 0
+    Loop, %instancesConfigured% {
+        st := g_instStatusById.HasKey(A_Index) ? g_instStatusById[A_Index] : ""
+        isAlive := (st != "") ? (st != "dead") : (Cockpit_FindInstanceScriptHwnd(A_Index) != 0)
+        if (isAlive) {
+            liveCount++
+            if (st = "paused" || st = "pausing")
+                pausedCount++
+        } else {
+            deadCount++
+        }
+    }
+    allPaused := (liveCount > 0 && pausedCount = liveCount) ? 1 : 0
+    g_allPausedCur := allPaused
+    instAlive := (selId > 0) && ((selStatus != "") ? (selStatus != "dead") : (Cockpit_FindInstanceScriptHwnd(selId) != 0))
+    instPaused := (selStatus = "paused" || selStatus = "pausing") ? 1 : 0
+    mainAlive := (g_mainStatusCur != "") ? (g_mainStatusCur != "dead") : (Cockpit_FindInstanceScriptHwnd("Main") != 0)
+    mainPaused := (g_mainStatusCur = "paused" || g_mainStatusCur = "pausing") ? 1 : 0
+
+    if (g_ctrlTarget = "inst") {
+        canStart := (selId > 0 && !instAlive) ? 1 : 0
+        optRun := (selId > 0 && instAlive) ? "Enable" : "Disable"
+        GuiControl, % "Cockpit:" . (canStart ? "Enable" : "Disable"), btnActStart
+        GuiControl, Cockpit:%optRun%, btnActPause
+        GuiControl, Cockpit:%optRun%, btnActReload
+        GuiControl, Cockpit:%optRun%, btnActReloadAfter
+        GuiControl, Cockpit:%optRun%, btnActStop
+        actPaused := instPaused
+    } else if (g_ctrlTarget = "main") {
+        canStart := (!mainAlive) ? 1 : 0
+        optMain := mainAlive ? "Enable" : "Disable"
+        GuiControl, % "Cockpit:" . (canStart ? "Enable" : "Disable"), btnActStart
+        GuiControl, Cockpit:%optMain%, btnActPause
+        GuiControl, Cockpit:%optMain%, btnActReload
+        GuiControl, Cockpit:Disable, btnActReloadAfter
+        GuiControl, Cockpit:%optMain%, btnActStop
+        actPaused := mainPaused
+    } else {
+        canStart := (deadCount > 0) ? 1 : 0
+        optAll := (liveCount > 0) ? "Enable" : "Disable"
+        GuiControl, % "Cockpit:" . (canStart ? "Enable" : "Disable"), btnActStart
+        GuiControl, Cockpit:%optAll%, btnActPause
+        GuiControl, Cockpit:%optAll%, btnActReload
+        GuiControl, Cockpit:%optAll%, btnActReloadAfter
+        GuiControl, Cockpit:%optAll%, btnActStop
+        actPaused := allPaused
+    }
+
+    if (canStart != lastStartEnabled && !Cockpit_IsActionButtonFlashing("btnActStart")) {
+        lastStartEnabled := canStart
+        if (canStart)
+            Ui_SetButtonAccent("Cockpit", "btnActStart", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+        else
+            Ui_ClearButtonAccent("Cockpit", "btnActStart")
+    }
+
+    if (actPaused != lastActPaused && !Cockpit_IsActionButtonFlashing("btnActPause")) {
+        lastActPaused := actPaused
+        GuiControl, Cockpit:, btnActPause, % actPaused ? "Resume" : "Pause"
+        if (actPaused)
+            Ui_SetButtonAccent("Cockpit", "btnActPause", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+        else
+            Ui_ClearButtonAccent("Cockpit", "btnActPause")
+    }
+
+    Cockpit_PrunePendingSignals()
+    reloadPendingCnt := 0
+    stopPendingCnt := 0
+    if (g_ctrlTarget = "inst") {
+        reloadPendingCnt := (selId > 0 && g_pendingReloadAfter.HasKey(selId)) ? 1 : 0
+        stopPendingCnt := (selId > 0 && g_pendingStopAfter.HasKey(selId)) ? 1 : 0
+    } else if (g_ctrlTarget = "main") {
+        reloadPendingCnt := 0
+        stopPendingCnt := g_pendingStopAfter.HasKey("Main") ? 1 : 0
+    } else {
+        Loop, %instancesConfigured% {
+            if (g_pendingReloadAfter.HasKey(A_Index))
+                reloadPendingCnt++
+            if (g_pendingStopAfter.HasKey(A_Index))
+                stopPendingCnt++
+        }
+    }
+
+    if (!Cockpit_IsActionButtonFlashing("btnActReloadAfter")) {
+        reloadSig := g_ctrlTarget . "|" . reloadPendingCnt
+        if (reloadSig != lastReloadSig) {
+            lastReloadSig := reloadSig
+            if (reloadPendingCnt > 0) {
+                lbl := (g_ctrlTarget = "all") ? ("Reload Pending (" . reloadPendingCnt . ")") : "Reload Pending"
+                GuiControl, Cockpit:, btnActReloadAfter, %lbl%
+                Ui_SetButtonAccent("Cockpit", "btnActReloadAfter", 0x5C3A10, 0x754A14, 0x452B0C, 0xB87620, 0xF59E0B)
+            } else {
+                GuiControl, Cockpit:, btnActReloadAfter, Reload After Run
+                Ui_ClearButtonAccent("Cockpit", "btnActReloadAfter")
+            }
+        }
+    }
+
+    if (!Cockpit_IsActionButtonFlashing("btnActStop")) {
+        stopSig := g_ctrlTarget . "|" . stopPendingCnt
+        if (stopSig != lastStopSig) {
+            lastStopSig := stopSig
+            if (stopPendingCnt > 0) {
+                lbl := (g_ctrlTarget = "all") ? ("Stop Pending (" . stopPendingCnt . ")") : "Stop Pending"
+                GuiControl, Cockpit:, btnActStop, %lbl%
+                Ui_SetButtonAccent("Cockpit", "btnActStop", 0x5C3A10, 0x754A14, 0x452B0C, 0xB87620, 0xF59E0B)
+            } else {
+                GuiControl, Cockpit:, btnActStop, Stop
+                Ui_SetButtonAccent("Cockpit", "btnActStop", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+            }
+        }
+    }
+
+    Cockpit_SyncActionBarVisibility()
+}
+
+Cockpit_FindScriptHwndBySuffix(titleSuffix) {
+    prevDHW := A_DetectHiddenWindows
+    prevTMM := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    hwnd := WinExist(titleSuffix . " ahk_class AutoHotkey")
+    SetTitleMatchMode, %prevTMM%
+    DetectHiddenWindows, %prevDHW%
+    return hwnd ? hwnd : 0
+}
+
+Cockpit_ControllerSupportsTrayHeartbeat(controllerPath) {
+    if (!FileExist(controllerPath))
+        return false
+    FileRead, src, %controllerPath%
+    if (ErrorLevel)
+        return false
+    return (InStr(src, "--tray-heartbeat") > 0)
+}
+
+Cockpit_EnsureSupportProcesses(ensureMonitor := true) {
+    global botConfig
+    baseDir := getScriptBaseFolder()
+    controllerPath := baseDir . "\PTCGPB.ahk"
+    if (!Cockpit_FindScriptHwndBySuffix("\PTCGPB.ahk - AutoHotkey") && Cockpit_ControllerSupportsTrayHeartbeat(controllerPath)) {
+        Run, "%A_AhkPath%" "%controllerPath%" --tray-heartbeat, %baseDir%
+        Agg_EmitEvent("info", "global", 0, "remote", "Started PTCGPB tray heartbeat controller")
+    }
+    if (ensureMonitor) {
+        settingsPath := baseDir . "\Settings.ini"
+        IniRead, autoMon, %settingsPath%, ToolsAndSystem, autoLaunchMonitor, __MISSING__
+        if (autoMon = "__MISSING__" || autoMon = "ERROR")
+            autoMon := botConfig.get("autoLaunchMonitor")
+        monitorPath := baseDir . "\Scripts\Include\Monitor.ahk"
+        if ((autoMon + 0) && !Cockpit_FindScriptHwndBySuffix("\Scripts\Include\Monitor.ahk - AutoHotkey") && FileExist(monitorPath)) {
+            Run, "%A_AhkPath%" "%monitorPath%", %baseDir%
+            Agg_EmitEvent("info", "global", 0, "remote", "Started Monitor")
+        }
+    }
+}
+
+Cockpit_LaunchScript(targetName) {
+    baseDir := getScriptBaseFolder()
+    if (targetName = "Main") {
+        if (Cockpit_FindInstanceScriptHwnd("Main"))
+            return false
+        scriptPath := baseDir . "\Scripts\Main.ahk"
+        if (!FileExist(scriptPath))
+            return false
+        mainIni := baseDir . "\Scripts\Main.ini"
+        if (FileExist(mainIni))
+            FileDelete, %mainIni%
+        Run, "%A_AhkPath%" "%scriptPath%", %baseDir%
+        Agg_EmitEvent("info", "main", 0, "remote", "Started Main")
+        return true
+    }
+
+    instId := targetName + 0
+    if (instId <= 0 || Cockpit_FindInstanceScriptHwnd(instId))
+        return false
+    scriptPath := baseDir . "\Scripts\" . instId . ".ahk"
+    if (!FileExist(scriptPath) && instId > 1 && FileExist(baseDir . "\Scripts\1.ahk"))
+        FileCopy, %baseDir%\Scripts\1.ahk, %scriptPath%, 1
+    if (!FileExist(scriptPath))
+        return false
+    metricFile := baseDir . "\Scripts\" . instId . ".ini"
+    existed := FileExist(metricFile)
+    nowEpoch := A_NowUTC
+    EnvSub, nowEpoch, 1970, Seconds
+    emptyVal := ""
+    IniWrite, %emptyVal%, %metricFile%, Metrics, uiState
+    IniWrite, %nowEpoch%, %metricFile%, Metrics, LastEndEpoch
+    IniWrite, 0, %metricFile%, Metrics, LastActivityEpoch
+    if (!existed) {
+        IniWrite, 0, %metricFile%, UserSettings, DeadCheck
+        IniWrite, 0, %metricFile%, Metrics, rerolls
+        nowTick := A_TickCount
+        IniWrite, %nowTick%, %metricFile%, Metrics, rerollStartTime
+    }
+    Run, "%A_AhkPath%" "%scriptPath%", %baseDir%
+    Agg_EmitEvent("info", "inst", instId, "remote", "Started Instance " . instId)
+    return true
+}
+
+Cockpit_ReadStopPref(key) {
+    settingsPath := getScriptBaseFolder() . "\Settings.ini"
+    IniRead, val, %settingsPath%, Extra, %key%, %A_Space%
+    val := Trim(val)
+    if (val = "" || val = "none" || val = "ERROR")
+        return ""
+    return val
+}
+
+Cockpit_SaveStopPref(key, val) {
+    global botConfig
+    settingsPath := getScriptBaseFolder() . "\Settings.ini"
+    IniWrite, %val%, %settingsPath%, Extra, %key%
+    if (IsObject(botConfig))
+        botConfig.set(key, val, "Extra")
+}
+
+Cockpit_StopAllAndKillMuMu() {
+    global botConfig, g_pendingReloadAfter, g_pendingStopAfter
+    g_pendingReloadAfter := {}
+    g_pendingStopAfter := {}
+    Cockpit_SendAllInstancesControl(0x503, 0, "stop-now")
+    Sleep, 500
+    instancesConfigured := Max(1, botConfig.get("Instances") + 0)
+    Loop, %instancesConfigured% {
+        killInstance(A_Index)
+        Sleep, 300
+    }
+    Agg_EmitEvent("info", "global", 0, "remote", "Stop & close MuMu executed")
+}
+
+Cockpit_ShowStopModalCentered(guiName, modalW, modalH, title) {
+    global hCockpit
+    if (hCockpit && WinExist("ahk_id " . hCockpit)) {
+        WinGetPos, cx, cy, cw, ch, ahk_id %hCockpit%
+        mx := cx + Round((cw - modalW) / 2)
+        my := cy + Round((ch - modalH) / 2)
+        Gui, %guiName%:Show, x%mx% y%my% w%modalW% h%modalH%, %title%
+    } else {
+        Gui, %guiName%:Show, w%modalW% h%modalH%, %title%
+    }
+}
+
+Cockpit_SendAllInstancesControl(msgId, wParam, actionLabel) {
+    global botConfig
+    instancesConfigured := botConfig.get("Instances") + 0
+    if (instancesConfigured <= 0)
+        return 0
+    sent := 0
+    Loop, %instancesConfigured% {
+        if (Cockpit_SendRemoteControl(A_Index, msgId, wParam, actionLabel))
+            sent++
+    }
+    Agg_EmitEvent("info", "global", 0, "remote", "All instances " . actionLabel . " sent to " . sent . "/" . instancesConfigured . " instances")
+    return sent
+}
+
+Cockpit_BtnTargetInst:
+    if (g_selectedInstId <= 0 && g_rowMetaByRow.HasKey(1)) {
+        g_selectedInstId := g_rowMetaByRow[1].instanceId + 0
+        Gui, Cockpit:Default
+        Gui, ListView, InstancesLv
+        LV_Modify(1, "Select Focus")
+    }
+    g_ctrlTarget := "inst"
+    Cockpit_ClearAllButtonFlashes()
+    Cockpit_UpdateActionBarState()
+return
+
+Cockpit_BtnTargetAll:
+    g_ctrlTarget := "all"
+    Cockpit_ClearAllButtonFlashes()
+    Cockpit_UpdateActionBarState()
+return
+
+Cockpit_BtnTargetMain:
+    if (!g_mainEnabledCur)
+        return
+    g_ctrlTarget := "main"
+    Cockpit_ClearAllButtonFlashes()
+    Cockpit_UpdateActionBarState()
+return
+
+Cockpit_ClearExpiredButtonFlashes:
+    if (!IsObject(g_actBtnFlash) || g_actBtnFlash.Count() = 0)
+        return
+    expired := []
+    soonest := 0
+    for ctrlVar, entry in g_actBtnFlash {
+        rem := entry.until - A_TickCount
+        if (rem <= 0)
+            expired.Push(ctrlVar)
+        else if (soonest = 0 || rem < soonest)
+            soonest := rem
+    }
+    if (expired.Length() > 0) {
+        for _, ctrlVar in expired {
+            g_actBtnFlash.Delete(ctrlVar)
+            Cockpit_RestoreActionButtonVisual(ctrlVar)
+        }
+        Cockpit_UpdateActionBarState(true)
+    }
+    if (soonest > 0)
+        SetTimer, Cockpit_ClearExpiredButtonFlashes, % -Max(100, soonest)
+return
+
+Cockpit_BtnActTogglePause:
+    if (g_ctrlTarget = "inst") {
+        if (g_selectedInstId > 0) {
+            selSt := g_instStatusById.HasKey(g_selectedInstId) ? g_instStatusById[g_selectedInstId] : ""
+            wasPaused := (selSt = "paused" || selSt = "pausing")
+            if (Cockpit_SendRemoteControl(g_selectedInstId, 0x501, 0, "pause/resume"))
+                Cockpit_FlashActionButton("btnActPause", wasPaused ? "Resuming..." : "Pausing...", wasPaused ? "ok" : "warn", 1400, 350)
+            else
+                Cockpit_FlashActionButton("btnActPause", "No target", "fail", 1400, 0)
+        }
+    } else if (g_ctrlTarget = "main") {
+        wasPaused := (g_mainStatusCur = "paused" || g_mainStatusCur = "pausing")
+        if (Cockpit_SendRemoteControl("Main", 0x501, 0, "pause/resume"))
+            Cockpit_FlashActionButton("btnActPause", wasPaused ? "Resuming..." : "Pausing...", wasPaused ? "ok" : "warn", 1400, 350)
+        else
+            Cockpit_FlashActionButton("btnActPause", "No target", "fail", 1400, 0)
+    } else {
+        wasAllPaused := g_allPausedCur
+        sent := Cockpit_SendAllInstancesControl(0x501, wasAllPaused ? 2 : 1, wasAllPaused ? "resume" : "pause")
+        if (sent > 0)
+            Cockpit_FlashActionButton("btnActPause", (wasAllPaused ? "Resuming (" : "Pausing (") . sent . ")", wasAllPaused ? "ok" : "warn", 1500, 400)
+        else
+            Cockpit_FlashActionButton("btnActPause", "No target", "fail", 1400, 0)
+    }
+return
+
+Cockpit_BtnActReload:
+    if (g_ctrlTarget = "inst") {
+        if (g_selectedInstId > 0) {
+            if (Cockpit_SendRemoteControl(g_selectedInstId, 0x502, 0, "reload"))
+                Cockpit_FlashActionButton("btnActReload", "Reloading...", "info", 1600, 400)
+            else
+                Cockpit_FlashActionButton("btnActReload", "No target", "fail", 1400, 0)
+        }
+    } else if (g_ctrlTarget = "main") {
+        if (Cockpit_SendRemoteControl("Main", 0x502, 0, "reload"))
+            Cockpit_FlashActionButton("btnActReload", "Reloading...", "info", 1600, 400)
+        else
+            Cockpit_FlashActionButton("btnActReload", "No target", "fail", 1400, 0)
+    } else {
+        Gui, Cockpit:+OwnDialogs
+        MsgBox, 4, Reload All Instances, Reload all running instances immediately?
+        IfMsgBox, Yes
+        {
+            sent := Cockpit_SendAllInstancesControl(0x502, 0, "reload")
+            Cockpit_FlashActionButton("btnActReload", sent > 0 ? ("Reloading (" . sent . ")") : "No target", sent > 0 ? "info" : "fail", 1700, 500)
+        }
+    }
+return
+
+Cockpit_BtnActReloadAfterRun:
+    if (g_ctrlTarget = "inst") {
+        if (g_selectedInstId > 0) {
+            if (Cockpit_SendRemoteControl(g_selectedInstId, 0x504, 0, "reload-after-run"))
+                Cockpit_FlashActionButton("btnActReloadAfter", "Reload set " . Chr(0x2713), "warn", 1800, 350)
+            else
+                Cockpit_FlashActionButton("btnActReloadAfter", "No target", "fail", 1400, 0)
+        }
+    } else if (g_ctrlTarget = "all") {
+        Gui, Cockpit:+OwnDialogs
+        MsgBox, 4, Reload All After Current Run, Reload all running instances after their current run finishes?
+        IfMsgBox, Yes
+        {
+            sent := Cockpit_SendAllInstancesControl(0x504, 0, "reload-after-run")
+            Cockpit_FlashActionButton("btnActReloadAfter", sent > 0 ? ("Reload set (" . sent . ")") : "No target", sent > 0 ? "warn" : "fail", 1800, 400)
+        }
+    }
+return
+
+Cockpit_BtnActStart:
+    Cockpit_FlashActionButton("btnActStart", "Starting...", "info", 15000, 0)
+    started := 0
+    if (g_ctrlTarget = "inst") {
+        if (g_selectedInstId > 0 && Cockpit_LaunchScript(g_selectedInstId))
+            started := 1
+    } else if (g_ctrlTarget = "main") {
+        if (Cockpit_LaunchScript("Main"))
+            started := 1
+    } else {
+        instancesConfigured := Max(1, botConfig.get("Instances") + 0)
+        delayMs := Min(Max(0, Round((botConfig.get("instanceStartDelay") + 0) * 1000)), 3000)
+        Loop, %instancesConfigured% {
+            if (Cockpit_FindInstanceScriptHwnd(A_Index))
+                continue
+            if (started > 0 && delayMs > 0)
+                Sleep, %delayMs%
+            if (Cockpit_LaunchScript(A_Index))
+                started++
+        }
+        if (started > 0)
+            Agg_EmitEvent("info", "global", 0, "remote", "Started " . started . " stopped instance(s)")
+    }
+    if (started > 0) {
+        Cockpit_EnsureSupportProcesses(g_ctrlTarget != "main")
+        Cockpit_FlashActionButton("btnActStart", (g_ctrlTarget = "all") ? ("Started (" . started . ")") : ("Started " . Chr(0x2713)), "ok", 1600, 600)
+    } else {
+        Cockpit_FlashActionButton("btnActStart", "Already live", "info", 1200, 0)
+    }
+return
+
+Cockpit_BtnActStop:
+    if (g_ctrlTarget = "inst") {
+        targetInst := g_selectedInstId + 0
+        if (targetInst <= 0)
+            return
+        pref := Cockpit_ReadStopPref("stopPreferenceSingle")
+        if (pref = "immediate") {
+            if (Cockpit_SendRemoteControl(targetInst, 0x503, 0, "stop-now"))
+                Cockpit_FlashActionButton("btnActStop", "Stopping...", "danger", 1600, 400)
+            else
+                Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+        } else if (pref = "wait_end") {
+            if (Cockpit_SendRemoteControl(targetInst, 0x500, 0, "stop-after-run"))
+                Cockpit_FlashActionButton("btnActStop", "Stop set " . Chr(0x2713), "warn", 1800, 350)
+            else
+                Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+        } else {
+            g_stopModalInstId := targetInst
+            Gui, CockpitStopSingle:Destroy
+            Gui, CockpitStopSingle:New, +Owner%hCockpit% +AlwaysOnTop -MaximizeBox -MinimizeBox, % "Stop Instance " . targetInst
+            Gui, CockpitStopSingle:Color, 0B0C0E, 15171B
+            Gui, CockpitStopSingle:Font, s9 Norm cWhite, Segoe UI
+            Gui, CockpitStopSingle:Add, Text, x20 y15 w270 Center cE5E9F0, % "How would you like to stop Instance " . targetInst . "?"
+            Gui, CockpitStopSingle:Add, Button, x20 y45 w130 h30 vbtnStopSingleImm gCockpitStopSingle_Imm BackgroundTrans, Stop Immediately
+            Gui, CockpitStopSingle:Add, Button, x160 y45 w130 h30 gCockpitStopSingle_Wait BackgroundTrans, Stop After Run
+            Gui, CockpitStopSingle:Add, Checkbox, x20 y85 w270 vckStopRememberSingle cD8DEE9, Remember my choice
+            if (IsFunc("Ui_ApplyDarkTheme"))
+                Ui_ApplyDarkTheme("CockpitStopSingle")
+            if (IsFunc("Ui_SetButtonAccent"))
+                Ui_SetButtonAccent("CockpitStopSingle", "btnStopSingleImm", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+            Cockpit_ShowStopModalCentered("CockpitStopSingle", 310, 118, "Stop Instance " . targetInst)
+        }
+    } else if (g_ctrlTarget = "main") {
+        settingsPath := getScriptBaseFolder() . "\Settings.ini"
+        IniRead, grEnabled, %settingsPath%, GroupReroll, groupRerollEnabled, 0
+        if (!(grEnabled + 0)) {
+            if (Cockpit_SendRemoteControl("Main", 0x503, 0, "stop-now"))
+                Cockpit_FlashActionButton("btnActStop", "Stopping...", "danger", 1600, 400)
+            else
+                Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+            return
+        }
+        pref := Cockpit_ReadStopPref("stopPreferenceMain")
+        if (pref = "immediate") {
+            if (Cockpit_SendRemoteControl("Main", 0x503, 0, "stop-now"))
+                Cockpit_FlashActionButton("btnActStop", "Stopping...", "danger", 1600, 400)
+            else
+                Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+        } else if (pref = "gp_test") {
+            if (Cockpit_SendRemoteControl("Main", 0x500, 0, "stop-after-gp-test"))
+                Cockpit_FlashActionButton("btnActStop", "Stop set " . Chr(0x2713), "warn", 1800, 350)
+            else
+                Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+        } else {
+            Gui, CockpitStopMain:Destroy
+            Gui, CockpitStopMain:New, +Owner%hCockpit% +AlwaysOnTop -MaximizeBox -MinimizeBox, Stop Main Instance
+            Gui, CockpitStopMain:Color, 0B0C0E, 15171B
+            Gui, CockpitStopMain:Font, s9 Norm cWhite, Segoe UI
+            Gui, CockpitStopMain:Add, Text, x20 y15 w220 Center cE5E9F0, What would you like to do?
+            Gui, CockpitStopMain:Add, Button, x20 y45 w220 h30 vbtnStopMainImm gCockpitStopMain_Imm BackgroundTrans, Stop Immediately
+            Gui, CockpitStopMain:Add, Button, x20 y80 w220 h30 gCockpitStopMain_GpTest BackgroundTrans, Run GP Test then Stop
+            Gui, CockpitStopMain:Add, Checkbox, x20 y120 w220 vckStopRememberMain cD8DEE9, Remember my choice
+            if (IsFunc("Ui_ApplyDarkTheme"))
+                Ui_ApplyDarkTheme("CockpitStopMain")
+            if (IsFunc("Ui_SetButtonAccent"))
+                Ui_SetButtonAccent("CockpitStopMain", "btnStopMainImm", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+            Cockpit_ShowStopModalCentered("CockpitStopMain", 260, 152, "Stop Main Instance")
+        }
+    } else if (g_ctrlTarget = "all") {
+        pref := Cockpit_ReadStopPref("stopPreference")
+        if (pref = "immediate") {
+            sent := Cockpit_SendAllInstancesControl(0x503, 0, "stop-now")
+            Cockpit_FlashActionButton("btnActStop", sent > 0 ? ("Stopping (" . sent . ")") : "No target", sent > 0 ? "danger" : "fail", 1600, 400)
+        } else if (pref = "wait_end") {
+            sent := Cockpit_SendAllInstancesControl(0x500, 0, "stop-after-run")
+            Cockpit_FlashActionButton("btnActStop", sent > 0 ? ("Stop set (" . sent . ")") : "No target", sent > 0 ? "warn" : "fail", 1800, 350)
+        } else if (pref = "kill_mumu") {
+            Cockpit_FlashActionButton("btnActStop", "Closing MuMu...", "danger", 2200, 600)
+            Cockpit_StopAllAndKillMuMu()
+        } else {
+            Gui, CockpitStopAll:Destroy
+            Gui, CockpitStopAll:New, +Owner%hCockpit% +AlwaysOnTop -MaximizeBox -MinimizeBox, Stop All Instances
+            Gui, CockpitStopAll:Color, 0B0C0E, 15171B
+            Gui, CockpitStopAll:Font, s9 Norm cWhite, Segoe UI
+            Gui, CockpitStopAll:Add, Text, x20 y15 w410 Center cE5E9F0, How would you like to stop all instances?
+            Gui, CockpitStopAll:Add, Button, x20 y45 w130 h30 vbtnStopAllImm gCockpitStopAll_Imm BackgroundTrans, Stop Immediately
+            Gui, CockpitStopAll:Add, Button, x160 y45 w130 h30 gCockpitStopAll_Wait BackgroundTrans, Stop After Run
+            Gui, CockpitStopAll:Add, Button, x300 y45 w130 h30 vbtnStopAllKill gCockpitStopAll_KillMumu BackgroundTrans, Stop && Close MuMu
+            Gui, CockpitStopAll:Add, Checkbox, x20 y85 w410 vckStopRememberAll cD8DEE9, Remember my choice
+            if (IsFunc("Ui_ApplyDarkTheme"))
+                Ui_ApplyDarkTheme("CockpitStopAll")
+            if (IsFunc("Ui_SetButtonAccent")) {
+                Ui_SetButtonAccent("CockpitStopAll", "btnStopAllImm", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+                Ui_SetButtonAccent("CockpitStopAll", "btnStopAllKill", 0x4A1D24, 0x632730, 0x3A161C, 0x8F3A47, 0xEF476F)
+            }
+            Cockpit_ShowStopModalCentered("CockpitStopAll", 450, 118, "Stop All Instances")
+        }
+    }
+return
+
+CockpitStopSingle_Imm:
+    Gui, CockpitStopSingle:Submit, NoHide
+    if (ckStopRememberSingle)
+        Cockpit_SaveStopPref("stopPreferenceSingle", "immediate")
+    targetInst := g_stopModalInstId + 0
+    Gui, CockpitStopSingle:Destroy
+    if (targetInst > 0) {
+        if (Cockpit_SendRemoteControl(targetInst, 0x503, 0, "stop-now"))
+            Cockpit_FlashActionButton("btnActStop", "Stopping...", "danger", 1600, 400)
+        else
+            Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+    }
+return
+
+CockpitStopSingle_Wait:
+    Gui, CockpitStopSingle:Submit, NoHide
+    if (ckStopRememberSingle)
+        Cockpit_SaveStopPref("stopPreferenceSingle", "wait_end")
+    targetInst := g_stopModalInstId + 0
+    Gui, CockpitStopSingle:Destroy
+    if (targetInst > 0) {
+        if (Cockpit_SendRemoteControl(targetInst, 0x500, 0, "stop-after-run"))
+            Cockpit_FlashActionButton("btnActStop", "Stop set " . Chr(0x2713), "warn", 1800, 350)
+        else
+            Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+    }
+return
+
+CockpitStopSingleGuiClose:
+CockpitStopSingleGuiEscape:
+    Gui, CockpitStopSingle:Destroy
+return
+
+CockpitStopAll_Imm:
+    Gui, CockpitStopAll:Submit, NoHide
+    if (ckStopRememberAll)
+        Cockpit_SaveStopPref("stopPreference", "immediate")
+    Gui, CockpitStopAll:Destroy
+    sent := Cockpit_SendAllInstancesControl(0x503, 0, "stop-now")
+    Cockpit_FlashActionButton("btnActStop", sent > 0 ? ("Stopping (" . sent . ")") : "No target", sent > 0 ? "danger" : "fail", 1600, 400)
+return
+
+CockpitStopAll_Wait:
+    Gui, CockpitStopAll:Submit, NoHide
+    if (ckStopRememberAll)
+        Cockpit_SaveStopPref("stopPreference", "wait_end")
+    Gui, CockpitStopAll:Destroy
+    sent := Cockpit_SendAllInstancesControl(0x500, 0, "stop-after-run")
+    Cockpit_FlashActionButton("btnActStop", sent > 0 ? ("Stop set (" . sent . ")") : "No target", sent > 0 ? "warn" : "fail", 1800, 350)
+return
+
+CockpitStopAll_KillMumu:
+    Gui, CockpitStopAll:Submit, NoHide
+    if (ckStopRememberAll)
+        Cockpit_SaveStopPref("stopPreference", "kill_mumu")
+    Gui, CockpitStopAll:Destroy
+    Cockpit_FlashActionButton("btnActStop", "Closing MuMu...", "danger", 2200, 600)
+    Cockpit_StopAllAndKillMuMu()
+return
+
+CockpitStopAllGuiClose:
+CockpitStopAllGuiEscape:
+    Gui, CockpitStopAll:Destroy
+return
+
+CockpitStopMain_Imm:
+    Gui, CockpitStopMain:Submit, NoHide
+    if (ckStopRememberMain)
+        Cockpit_SaveStopPref("stopPreferenceMain", "immediate")
+    Gui, CockpitStopMain:Destroy
+    if (Cockpit_SendRemoteControl("Main", 0x503, 0, "stop-now"))
+        Cockpit_FlashActionButton("btnActStop", "Stopping...", "danger", 1600, 400)
+    else
+        Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+return
+
+CockpitStopMain_GpTest:
+    Gui, CockpitStopMain:Submit, NoHide
+    if (ckStopRememberMain)
+        Cockpit_SaveStopPref("stopPreferenceMain", "gp_test")
+    Gui, CockpitStopMain:Destroy
+    if (Cockpit_SendRemoteControl("Main", 0x500, 0, "stop-after-gp-test"))
+        Cockpit_FlashActionButton("btnActStop", "Stop set " . Chr(0x2713), "warn", 1800, 350)
+    else
+        Cockpit_FlashActionButton("btnActStop", "No target", "fail", 1400, 0)
+return
+
+CockpitStopMainGuiClose:
+CockpitStopMainGuiEscape:
+    Gui, CockpitStopMain:Destroy
 return
 
 Cockpit_MenuOpenLog:
@@ -2388,10 +3525,12 @@ Cockpit_AgeEnsureGui() {
     Gui, Color, %THEME_BG%, %THEME_BG_ALT%
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
     botConfig.loadSettingsToConfig("ALL")
+    g_ageRewardsDaily := (botConfig.get("claimDailyMission") + 0) ? 1 : 0
     g_ageRewardsWonder := (botConfig.get("wonderpickForEventMissions") + 0) ? 1 : 0
     g_ageRewardsSpecial := (botConfig.get("claimSpecialMissions") + 0) ? 1 : 0
     g_ageRewardsGift := (botConfig.get("receiveGift") + 0) ? 1 : 0
     g_ageRewardsShine := ((botConfig.get("ocrShinedust") + 0)) ? 1 : 0
+    g_ageRewardsSpecialPack := (botConfig.get("claimSpecialPack") + 0) ? 1 : 0
 
     Gui, Font, s15 c%THEME_ACCENT% Bold, %THEME_FONT%
     Gui, Add, Text, x14 y8 w260 h28 Background%THEME_BG%, Injection Queue
@@ -2399,21 +3538,25 @@ Cockpit_AgeEnsureGui() {
     Gui, Add, Text, x14 y34 w410 h16 vAgeDirLbl Background%THEME_BG%,
     GuiControl, CockpitAge:Hide, AgeDirLbl
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
-    if (g_ageEvalMode != "Inject Packs" && g_ageEvalMode != "Inject Rewards")
-        g_ageEvalMode := "Inject Packs"
+    curMethod := Trim(botConfig.get("deleteMethod"))
+    g_ageEvalMode := (curMethod = "Inject Rewards") ? "Inject Rewards" : "Inject Packs"
     Gui, Add, DropDownList, x438 y10 w126 vAgeEvalMode gCockpit_AgeEvalChanged Background15171B cF2F4F5, Inject Packs|Inject Rewards
     GuiControl, CockpitAge:ChooseString, AgeEvalMode, %g_ageEvalMode%
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, Button, x570 y10 w100 h22 gCockpit_AgeRefreshClick, Refresh now
     Gui, Font, s7 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, Checkbox, x412 y35 w64 h18 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
-    Gui, Add, Checkbox, x480 y35 w60 h18 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
-    Gui, Add, Checkbox, x544 y35 w46 h18 vAgeRwGift gCockpit_AgeEvalChanged, Gift
-    Gui, Add, Checkbox, x594 y35 w78 h18 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
+    Gui, Add, Checkbox, x292 y35 w46 h18 vAgeRwDaily gCockpit_AgeEvalChanged, Daily
+    Gui, Add, Checkbox, x344 y35 w58 h18 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
+    Gui, Add, Checkbox, x408 y35 w54 h18 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
+    Gui, Add, Checkbox, x468 y35 w40 h18 vAgeRwGift gCockpit_AgeEvalChanged, Gift
+    Gui, Add, Checkbox, x514 y35 w68 h18 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
+    Gui, Add, Checkbox, x588 y35 w84 h18 vAgeRwSpecialPack gCockpit_AgeEvalChanged, Special Pack
+    GuiControl, CockpitAge:, AgeRwDaily, %g_ageRewardsDaily%
     GuiControl, CockpitAge:, AgeRwWonder, %g_ageRewardsWonder%
     GuiControl, CockpitAge:, AgeRwSpecial, %g_ageRewardsSpecial%
     GuiControl, CockpitAge:, AgeRwGift, %g_ageRewardsGift%
     GuiControl, CockpitAge:, AgeRwShine, %g_ageRewardsShine%
+    GuiControl, CockpitAge:, AgeRwSpecialPack, %g_ageRewardsSpecialPack%
 
     Gui, Add, Progress, x10 y56 w660 h1 c22262E Background22262E Disabled, 100
 
@@ -2523,7 +3666,7 @@ Cockpit_AgeApplyDynamicLayout(instancesConfigured) {
 }
 
 Cockpit_AgeRefresh() {
-    global g_ageGuiBuilt, botConfig, g_ageInstRowsCache, g_ageAcctRowsCache
+    global g_ageGuiBuilt, botConfig, g_ageInstRowsCache, g_ageAcctRowsCache, g_ageFilterInst
     if (!g_ageGuiBuilt)
         return
 
@@ -2559,6 +3702,7 @@ Cockpit_AgeRefresh() {
     acctRows := []
     instSeen := {}
     rewardsOpts := Cockpit_AgeGetRewardsOptions()
+    activeSpecialEvents := (method = "Inject Rewards" && rewardsOpts.doSpecial) ? SpecialEvent_ListActiveEventInfos() : []
 
     Loop, Files, %dir%\*.json
     {
@@ -2570,19 +3714,23 @@ Cockpit_AgeRefresh() {
         if (ErrorLevel)
             continue
 
+        metaPos := InStr(content, """metadata""")
+        pullsPos := InStr(content, """pulls""")
+        metaText := (metaPos > 0 && pullsPos > metaPos) ? SubStr(content, 1, pullsPos) : content
+
         inst := "?"
-        if (RegExMatch(content, "s)""instance""\s*:\s*""?([^"",\s}]+)", mInst))
+        if (RegExMatch(metaText, "s)""instance""\s*:\s*""?([^"",\s}]+)", mInst))
             inst := mInst1
         instNorm := Cockpit_ToLower(Trim(inst))
         ; Injection Queue must never display Main pseudo-instance rows.
         if (instNorm = "m" || instNorm = "main" || instNorm = "0")
             continue
         metaFileName := ""
-        if (RegExMatch(content, "s)""fileName""\s*:\s*""([^""]+)""", mFile))
+        if (RegExMatch(metaText, "s)""fileName""\s*:\s*""([^""]+)""", mFile))
             metaFileName := mFile1
 
         lastLogin := "0"
-        if (RegExMatch(content, "s)""lastLoggedIn""\s*:\s*""?([0-9]{14})", mLog))
+        if (RegExMatch(metaText, "s)""lastLoggedIn""\s*:\s*""?([0-9]{14})", mLog))
             lastLogin := mLog1
         hasLogin := (lastLogin != "" && lastLogin != "0")
 
@@ -2592,8 +3740,8 @@ Cockpit_AgeRefresh() {
             loginDisp := SubStr(lastLogin,1,4) . "-" . SubStr(lastLogin,5,2) . "-" . SubStr(lastLogin,7,2)
                 . " " . SubStr(lastLogin,9,2) . ":" . SubStr(lastLogin,11,2)
         }
-        baseEligible := Cockpit_AgeEligibleForMethod(method, content, lastLogin, rewardsOpts)
-        gateValue := Cockpit_AgeDriverTimeForMethod(method, content, lastLogin, hasLogin, rewardsOpts)
+        baseEligible := Cockpit_AgeEligibleForMethod(method, metaText, lastLogin, rewardsOpts, activeSpecialEvents)
+        gateValue := Cockpit_AgeDriverTimeForMethod(method, metaText, lastLogin, hasLogin, rewardsOpts, activeSpecialEvents)
         gateValue := Cockpit_AgeNormalizeGateDisplay(gateValue)
 
         if (baseEligible) {
@@ -2616,7 +3764,7 @@ Cockpit_AgeRefresh() {
 
         displayName := (metaFileName != "" && metaFileName != "-") ? metaFileName : accountName
         instanceIdNum := inst + 0
-        hasTFlag := (Cockpit_AgeFlagSet(content, "T") && !Cockpit_AgeFlagExpired(content, "T", 5 * 24))
+        hasTFlag := (Cockpit_AgeFlagSet(metaText, "T") && !Cockpit_AgeFlagExpired(metaText, "T", 5 * 24))
         acctRows.Push({"account": displayName, "inst": inst, "instanceId": instanceIdNum, "login": loginDisp, "gate": gateValue, "status": status, "jsonPath": filePath, "hasTFlag": hasTFlag})
         if (!instSeen.HasKey(inst))
             instSeen[inst] := 1
@@ -2662,26 +3810,192 @@ Cockpit_AgeRefresh() {
     GuiControl, CockpitAge:, AgeStatusLbl, % "Mode: " . method . " | Updated: " . upd . " | Total: " . gTotal . " | Injectable: " . gReady . " | Cooling: " . gWait
 }
 
-Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts) {
+Cockpit_AgeLastSpecialPackResetUTC() {
+    resetUTC := SubStr(A_NowUTC, 1, 8) . "010000"
+    ; FormatTime wday: 1=Sunday ... 7=Saturday
+    FormatTime, wday, %resetUTC%, WDay
+    resetUTC += -Mod(wday, 7), Days
+    if (resetUTC > A_NowUTC)
+        resetUTC += -7, Days
+    return resetUTC
+}
+
+Cockpit_AgeSpecialPackAvailable(jsonText) {
+    last := Cockpit_AgeFieldTimestamp(jsonText, "lastSpecialPackPulled")
+    if (last = "" || last = "0")
+        return true
+    return Cockpit_AgeToUTC(last) < Cockpit_AgeLastSpecialPackResetUTC()
+}
+
+Cockpit_AgeRemainingSecondsToSpecialPackReset() {
+    nextReset := Cockpit_AgeLastSpecialPackResetUTC()
+    nextReset += 7, Days
+    sec := nextReset
+    EnvSub, sec, %A_NowUTC%, Seconds
+    if (sec < 0)
+        sec := 0
+    return sec
+}
+
+Cockpit_AgeRemainingSecondsToDailyReset(lastLoggedIn) {
+    if (lastLoggedIn = "" || lastLoggedIn = "0")
+        return 0
+    if (!Cockpit_AgeWasAfterDailyReset(lastLoggedIn))
+        return 0
+
+    nowUTC := A_NowUTC
+    nextResetUTC := SubStr(nowUTC, 1, 8) . "060000"
+    if (nowUTC >= nextResetUTC)
+        nextResetUTC += 1, Days
+
+    remaining := nextResetUTC
+    EnvSub, remaining, %nowUTC%, Seconds
+    if (remaining < 0)
+        remaining := 0
+    return remaining
+}
+
+Cockpit_AgeSpecialEventProgress(jsonText, eventName) {
+    if (eventName = "")
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
+    sePos := InStr(jsonText, """specialEvents""")
+    if (!sePos)
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
+    seText := SubStr(jsonText, sePos)
+    safeName := StrReplace(eventName, "\E", "")
+    p := "s)""\Q" . safeName . "\E""\s*:\s*\{([^}]*)\}"
+    if (!RegExMatch(seText, p, m))
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
+    body := m1
+    done := RegExMatch(body, "s)""done""\s*:\s*(true|1)") ? 1 : 0
+    claimCount := RegExMatch(body, "s)""claimCount""\s*:\s*([0-9]+)", mc) ? (mc1 + 0) : 0
+    lastClaimAt := RegExMatch(body, "s)""lastClaimAt""\s*:\s*""([0-9]{14})""", ml) ? ml1 : ""
+    nextCheckAt := RegExMatch(body, "s)""nextCheckAt""\s*:\s*""([0-9]{14})""", mn) ? mn1 : ""
+    blockedBy := RegExMatch(body, "s)""blockedBy""\s*:\s*""([^""]*)""", mb) ? Trim(mb1) : ""
+    return AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
+}
+
+Cockpit_AgeBlockedByUnlocked(blockedBy, eventInfo, doWonderpick, hasBT) {
+    blockedBy := Trim(blockedBy)
+    if (blockedBy = "")
+        return false
+    wpOn := (doWonderpick || (IsObject(eventInfo) && eventInfo["autoWonderPick"]))
+    thanksOn := (IsObject(eventInfo) && eventInfo["autoSendThanks"])
+    battleOn := (IsObject(eventInfo) && eventInfo["autoBattle"] && hasBT)
+    wishlistOn := (IsObject(eventInfo) && eventInfo["autoWishlist"])
+    accOn := (IsObject(eventInfo) && eventInfo["autoAccessories"] && hasBT)
+    if (wpOn && InStr(blockedBy, "W"))
+        return true
+    if (thanksOn && InStr(blockedBy, "T"))
+        return true
+    if (battleOn && InStr(blockedBy, "B"))
+        return true
+    if (wishlistOn && InStr(blockedBy, "L"))
+        return true
+    if (accOn && InStr(blockedBy, "A"))
+        return true
+    return false
+}
+
+Cockpit_AgeNeedsSpecialMissionClaim(jsonText, activeEvents, rewardsOpts) {
+    if (!IsObject(activeEvents))
+        return false
+    eventCount := activeEvents.MaxIndex()
+    if (eventCount = "" || eventCount < 1)
+        return false
+
+    utcNow := A_NowUTC
+    doWonderpick := (IsObject(rewardsOpts) && rewardsOpts.doWonderpick) ? true : false
+    hasBT := Cockpit_AgeFlagSet(jsonText, "BT")
+    Loop, % eventCount {
+        info := activeEvents[A_Index]
+        progress := Cockpit_AgeSpecialEventProgress(jsonText, info["eventName"])
+        if (progress["done"]) {
+            if (info["isModern"] && Cockpit_AgeBlockedByUnlocked(progress["blockedBy"], info, doWonderpick, hasBT))
+                return true
+            continue
+        }
+        if (progress["nextCheckAt"] != "") {
+            if (utcNow < progress["nextCheckAt"])
+                continue
+            return true
+        }
+        if (info["isModern"]) {
+            if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
+                continue
+            return true
+        }
+        if (progress["claimCount"] >= info["claimSteps"])
+            continue
+        if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
+            continue
+        return true
+    }
+    return false
+}
+
+Cockpit_AgeSpecialMissionNextRemainingSeconds(jsonText, activeEvents) {
+    if (!IsObject(activeEvents))
+        return -1
+    eventCount := activeEvents.MaxIndex()
+    if (eventCount = "" || eventCount < 1)
+        return -1
+
+    utcNow := A_NowUTC
+    nowLocal := A_Now
+    minSec := -1
+    Loop, % eventCount {
+        info := activeEvents[A_Index]
+        progress := Cockpit_AgeSpecialEventProgress(jsonText, info["eventName"])
+        if (progress["done"])
+            continue
+        sec := -1
+        if (progress["nextCheckAt"] != "") {
+            if (utcNow < progress["nextCheckAt"]) {
+                sec := progress["nextCheckAt"]
+                EnvSub, sec, %utcNow%, Seconds
+            }
+        } else if (info["isModern"] || progress["claimCount"] < info["claimSteps"]) {
+            if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"])) {
+                nextLocal := SpecialEvent_GetNextDailyResetLocal(info["expiryTime"])
+                if (nextLocal != "") {
+                    sec := nextLocal
+                    EnvSub, sec, %nowLocal%, Seconds
+                }
+            }
+        }
+        if (sec > 0 && (minSec < 0 || sec < minSec))
+            minSec := sec
+    }
+    return minSec
+}
+
+Cockpit_AgeEligibleForMethod(method, jsonText, lastLoggedIn, rewardsOpts, activeSpecialEvents := "") {
     if (method = "Create Bots (13P)")
         return false
 
     if (method = "Inject Rewards") {
+        doDaily := rewardsOpts.doDaily ? true : false
         doWonderpick := rewardsOpts.doWonderpick ? true : false
         doSpecial := rewardsOpts.doSpecial ? true : false
         doGift := rewardsOpts.doGift ? true : false
         doShine := rewardsOpts.doShine ? true : false
+        doSpecialPack := rewardsOpts.doSpecialPack ? true : false
 
-        if (!doWonderpick && !doSpecial && !doGift && !doShine)
+        if (!doDaily && !doWonderpick && !doSpecial && !doGift && !doShine && !doSpecialPack)
             return !Cockpit_AgeWasAfterDailyReset(lastLoggedIn)
 
+        if (doDaily && !Cockpit_AgeWasAfterDailyReset(lastLoggedIn))
+            return true
         if (doWonderpick && Cockpit_AgeFlagExpired(jsonText, "W", 24))
             return true
-        if (doSpecial && !Cockpit_AgeFlagSet(jsonText, "X"))
+        if (doSpecial && Cockpit_AgeNeedsSpecialMissionClaim(jsonText, activeSpecialEvents, rewardsOpts))
             return true
         if (doGift && !Cockpit_AgeFlagSet(jsonText, "R"))
             return true
         if (doShine && Cockpit_AgeHoursSince(Cockpit_AgeShinedustLastUpdated(jsonText)) >= 24)
+            return true
+        if (doSpecialPack && Cockpit_AgeSpecialPackAvailable(jsonText))
             return true
         return false
     }
@@ -2794,13 +4108,24 @@ Cockpit_AgeShinedustLastUpdated(jsonText) {
 }
 
 Cockpit_UpdateAgeButtonVisibility(mode := "") {
-    global botConfig
+    global botConfig, g_cockpitW, GUI_W
+    static lastKey := ""
     if (mode = "")
         mode := botConfig.get("deleteMethod")
-    if (mode = "Create Bots (13P)")
+    w := (g_cockpitW > 0) ? g_cockpitW : GUI_W
+    showAge := (mode != "Create Bots (13P)")
+    curKey := (showAge ? "1" : "0") . "|" . w
+    if (curKey = lastKey)
+        return
+    lastKey := curKey
+    if (!showAge) {
         GuiControl, Cockpit:Hide, btnAgeView
-    else
+        GuiControl, Cockpit:MoveDraw, btnCardDb, % "x" . (w - 205)
+    } else {
+        GuiControl, Cockpit:MoveDraw, btnCardDb, % "x" . (w - 323)
+        GuiControl, Cockpit:MoveDraw, btnAgeView, % "x" . (w - 205)
         GuiControl, Cockpit:Show, btnAgeView
+    }
 }
 
 Cockpit_AgeResolveEvalMethod() {
@@ -2812,20 +4137,24 @@ Cockpit_AgeResolveEvalMethod() {
 }
 
 Cockpit_AgeGetRewardsOptions() {
-    global g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine
-    return { "doWonderpick": (g_ageRewardsWonder + 0) ? true : false
+    global g_ageRewardsDaily, g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine, g_ageRewardsSpecialPack
+    return { "doDaily": (g_ageRewardsDaily + 0) ? true : false
+        , "doWonderpick": (g_ageRewardsWonder + 0) ? true : false
         , "doSpecial": (g_ageRewardsSpecial + 0) ? true : false
         , "doGift": (g_ageRewardsGift + 0) ? true : false
-        , "doShine": (g_ageRewardsShine + 0) ? true : false }
+        , "doShine": (g_ageRewardsShine + 0) ? true : false
+        , "doSpecialPack": (g_ageRewardsSpecialPack + 0) ? true : false }
 }
 
 Cockpit_AgeUpdateRewardsOptionsVisibility(method) {
     show := (method = "Inject Rewards")
     action := show ? "Show" : "Hide"
+    GuiControl, CockpitAge:%action%, AgeRwDaily
     GuiControl, CockpitAge:%action%, AgeRwWonder
     GuiControl, CockpitAge:%action%, AgeRwSpecial
     GuiControl, CockpitAge:%action%, AgeRwGift
     GuiControl, CockpitAge:%action%, AgeRwShine
+    GuiControl, CockpitAge:%action%, AgeRwSpecialPack
 }
 
 Cockpit_AgeRowMatchesFilters(row) {
@@ -2844,36 +4173,53 @@ Cockpit_AgeRowMatchesFilters(row) {
     return InStr(blob, q) ? true : false
 }
 
-Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewardsOpts) {
+Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewardsOpts, activeSpecialEvents := "") {
     if (method = "Inject Rewards") {
+        doDaily := rewardsOpts.doDaily ? true : false
         doWonderpick := rewardsOpts.doWonderpick ? true : false
         doSpecial := rewardsOpts.doSpecial ? true : false
         doGift := rewardsOpts.doGift ? true : false
         doShine := rewardsOpts.doShine ? true : false
+        doSpecialPack := rewardsOpts.doSpecialPack ? true : false
 
-        candidates := []
-        if (doWonderpick && Cockpit_AgeFlagSet(jsonText, "W"))
-            candidates.Push(Cockpit_AgeFlagSetAt(jsonText, "W"))
-        if (doSpecial && Cockpit_AgeFlagSet(jsonText, "X"))
-            candidates.Push(Cockpit_AgeFlagSetAt(jsonText, "X"))
-        if (doGift && Cockpit_AgeFlagSet(jsonText, "R"))
-            candidates.Push(Cockpit_AgeFlagSetAt(jsonText, "R"))
-        if (doShine)
-            candidates.Push(Cockpit_AgeShinedustLastUpdated(jsonText))
-
-        if (!doWonderpick && !doSpecial && !doGift && !doShine)
+        if (!doDaily && !doWonderpick && !doSpecial && !doGift && !doShine && !doSpecialPack)
             return Cockpit_AgeRemainingToDailyReset(lastLoggedIn)
 
-        maxRemaining := 0
-        Loop, % candidates.Length() {
-            ts := candidates[A_Index]
-            if (ts = "" || ts = "0")
-                continue
-            remaining := Cockpit_AgeRemainingSecondsFromTimestamp(ts, 24)
-            if (remaining > maxRemaining)
-                maxRemaining := remaining
+        minRemaining := -1
+        if (doDaily) {
+            sec := Cockpit_AgeRemainingSecondsToDailyReset(lastLoggedIn)
+            if (sec > 0 && (minRemaining < 0 || sec < minRemaining))
+                minRemaining := sec
         }
-        return Metrics_FormatDurationHMSecs(maxRemaining)
+        if (doWonderpick && Cockpit_AgeFlagSet(jsonText, "W")) {
+            validUntil := Cockpit_AgeFlagValidUntil(jsonText, "W")
+            if (validUntil != "") {
+                sec := validUntil
+                EnvSub, sec, %A_Now%, Seconds
+            } else {
+                sec := Cockpit_AgeRemainingSecondsFromTimestamp(Cockpit_AgeFlagSetAt(jsonText, "W"), 24)
+            }
+            if (sec > 0 && (minRemaining < 0 || sec < minRemaining))
+                minRemaining := sec
+        }
+        if (doSpecial) {
+            sec := Cockpit_AgeSpecialMissionNextRemainingSeconds(jsonText, activeSpecialEvents)
+            if (sec > 0 && (minRemaining < 0 || sec < minRemaining))
+                minRemaining := sec
+        }
+        if (doShine) {
+            sec := Cockpit_AgeRemainingSecondsFromTimestamp(Cockpit_AgeShinedustLastUpdated(jsonText), 24)
+            if (sec > 0 && (minRemaining < 0 || sec < minRemaining))
+                minRemaining := sec
+        }
+        if (doSpecialPack) {
+            sec := Cockpit_AgeRemainingSecondsToSpecialPackReset()
+            if (sec > 0 && (minRemaining < 0 || sec < minRemaining))
+                minRemaining := sec
+        }
+        if (minRemaining > 0)
+            return Metrics_FormatDurationHMSecs(minRemaining)
+        return "Done"
     }
 
     if (method = "Inject Packs") {
@@ -2921,30 +4267,20 @@ Cockpit_AgeRemainingFromTimestamp(timestamp, requiredHours) {
 Cockpit_AgeRemainingToDailyReset(lastLoggedIn) {
     if (lastLoggedIn = "" || lastLoggedIn = "0")
         return "--"
-    if (!Cockpit_AgeWasAfterDailyReset(lastLoggedIn))
-        return Metrics_FormatDurationHMSecs(0)
-
-    nowUTC := A_NowUTC
-    nextResetUTC := SubStr(nowUTC, 1, 8) . "060000"
-    if (nowUTC >= nextResetUTC)
-        nextResetUTC += 1, Days
-
-    remaining := nextResetUTC
-    EnvSub, remaining, %nowUTC%, Seconds
-    if (remaining < 0)
-        remaining := 0
-    return Metrics_FormatDurationHMSecs(remaining)
+    return Metrics_FormatDurationHMSecs(Cockpit_AgeRemainingSecondsToDailyReset(lastLoggedIn))
 }
 
 Cockpit_AgeEvalChanged:
-    global AgeEvalMode, AgeRwWonder, AgeRwSpecial, AgeRwGift, AgeRwShine
-        , g_ageEvalMode, g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine
+    global AgeEvalMode, AgeRwDaily, AgeRwWonder, AgeRwSpecial, AgeRwGift, AgeRwShine, AgeRwSpecialPack
+        , g_ageEvalMode, g_ageRewardsDaily, g_ageRewardsWonder, g_ageRewardsSpecial, g_ageRewardsGift, g_ageRewardsShine, g_ageRewardsSpecialPack
     Gui, CockpitAge:Submit, NoHide
     g_ageEvalMode := AgeEvalMode
+    g_ageRewardsDaily := (AgeRwDaily + 0) ? 1 : 0
     g_ageRewardsWonder := (AgeRwWonder + 0) ? 1 : 0
     g_ageRewardsSpecial := (AgeRwSpecial + 0) ? 1 : 0
     g_ageRewardsGift := (AgeRwGift + 0) ? 1 : 0
     g_ageRewardsShine := (AgeRwShine + 0) ? 1 : 0
+    g_ageRewardsSpecialPack := (AgeRwSpecialPack + 0) ? 1 : 0
     Cockpit_AgeRefresh()
 return
 
@@ -2955,6 +4291,10 @@ Cockpit_AgeFilterChanged:
     g_ageFilterText := AgeFilterText
     g_ageFilterStatus := AgeFilterStatus
     g_ageFilterInst := AgeFilterInst
+    SetTimer, Cockpit_AgeFilterDebounce, -250
+return
+
+Cockpit_AgeFilterDebounce:
     Cockpit_AgeRefresh()
 return
 
@@ -3240,7 +4580,7 @@ Cockpit_AgeAcctSortKey(row, col) {
 }
 
 Cockpit_AgeDurationTextToSeconds(txt) {
-    if (txt = "" || txt = "--" || Cockpit_ToLower(txt) = "ready")
+    if (txt = "" || txt = "--" || Cockpit_ToLower(txt) = "ready" || Cockpit_ToLower(txt) = "done")
         return 999999999
     t := Trim(txt)
     if (RegExMatch(t, "i)^\s*(\d+)\s*d\s+(\d+)\s*h\s+(\d+)\s*m\s+(\d+)\s*s\s*$", dms))
@@ -3452,29 +4792,38 @@ Cockpit_AgeResetTFlag(r) {
     IfMsgBox, No
         return
 
-    ; Serialize with other account metadata writers and re-read after confirmation
-    ; so a concurrent bot update cannot be overwritten with stale content.
-    hMutex := AccountMetadata_AcquireLock()
-    if (!hMutex) {
+    ; Serialize with other account metadata writers (per-account LockFileEx when
+    ; available, legacy mutex fallback otherwise) and re-read after confirmation.
+    deviceAccount := ""
+    if (RegExMatch(content, "s)""deviceAccount""\s*:\s*""([^""]+)""", mInitDev))
+        deviceAccount := mInitDev1
+    useFileLock := (deviceAccount != "" && IsFunc("AccountMetadata_AcquireAccountFileLock") && IsFunc("AccountMetadata_ReleaseAccountFileLock"))
+    hLock := useFileLock ? Func("AccountMetadata_AcquireAccountFileLock").Call(deviceAccount) : AccountMetadata_AcquireLock()
+    if (!hLock) {
         MsgBox, 16, Reset T Flag, Could not acquire the account metadata lock for %acctName%.
         return
     }
 
     saved := false
-    FileRead, latestContent, %jsonPath%
-    if (!ErrorLevel && RegExMatch(latestContent, "s)""deviceAccount""\s*:\s*""([^""]+)""", mDevice)) {
-        deviceAccount := mDevice1
-        if (!Cockpit_AgeFlagSet(latestContent, "T")) {
-            saved := true
-        } else {
-            accountMeta := AccountMetadata_ReadAccountUnlocked(deviceAccount)
-            accountMeta["flags"]["T"] := AccountMetadata_NewFlag(0)
-            ; The unlocked writer is safe here because the metadata mutex is held. It
-            ; preserves pull/card data and replaces the JSON through a temporary file.
-            saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, accountMeta)
+    try {
+        FileRead, latestContent, %jsonPath%
+        if (!ErrorLevel && RegExMatch(latestContent, "s)""deviceAccount""\s*:\s*""([^""]+)""", mDevice)) {
+            deviceAccount := mDevice1
+            if (!Cockpit_AgeFlagSet(latestContent, "T")) {
+                saved := true
+            } else {
+                accountMeta := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+                accountMeta["flags"]["T"] := AccountMetadata_NewFlag(0)
+                accountMeta["flags"]["T"]["cleared"] := 1
+                saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, accountMeta)
+            }
         }
+    } finally {
+        if (useFileLock)
+            Func("AccountMetadata_ReleaseAccountFileLock").Call(hLock)
+        else
+            AccountMetadata_ReleaseLock(hLock)
     }
-    AccountMetadata_ReleaseLock(hMutex)
 
     if (!saved) {
         MsgBox, 16, Reset T Flag, Could not reset T flag in metadata for %acctName%.
@@ -3607,16 +4956,23 @@ return
 Cockpit_Relayout(w, h, forcedInstN := 0) {
     global botConfig, g_cockpitW, g_instSingleMode, g_cockpitTabTopY, COCKPIT_TAB_STRIP
         , COCKPIT_EVENTS_FILTER, COCKPIT_TAB_MARGIN_X
-        , g_cockpitMinTabInner, LV_HWND, g_instLayoutLineCache
+        , g_cockpitMinTabInner, LV_HWND, g_instLayoutLineCache, g_trendsLastSig
 
     bottomPad := 10
     if (w <= 0 || h <= 0)
         return
     g_cockpitW := w
-    GuiControl, Cockpit:Move, lblModeVal, % "w" . (w - 418)
-    GuiControl, Cockpit:Move, btnCardDb, % "x" . (w - 394)
-    GuiControl, Cockpit:Move, btnAgeView, % "x" . (w - 264)
-    GuiControl, Cockpit:Move, btnCols, % "x" . (w - 134)
+    GuiControl, Cockpit:Move, lblModeVal, % "w" . (w - 350)
+    GuiControlGet, ageVis, Cockpit:Visible, btnAgeView
+    if (ageVis) {
+        GuiControl, Cockpit:Move, btnCardDb, % "x" . (w - 323)
+        GuiControl, Cockpit:Move, btnAgeView, % "x" . (w - 205)
+    } else {
+        GuiControl, Cockpit:Move, btnCardDb, % "x" . (w - 205)
+    }
+    GuiControl, Cockpit:Move, HeaderToolbarDiv, % "x" . (w - 85)
+    GuiControl, Cockpit:Move, btnControls, % "x" . (w - 76)
+    GuiControl, Cockpit:Move, btnCols, % "x" . (w - 42)
 
     availOuterRaw := h - g_cockpitTabTopY - bottomPad
     minOuter := g_cockpitMinTabInner + COCKPIT_TAB_STRIP
@@ -3641,12 +4997,24 @@ Cockpit_Relayout(w, h, forcedInstN := 0) {
         instN := botConfig.get("Instances") + 0
     if (instN <= 0)
         instN := 1
-    lvNeed := LV_HWND ? Cockpit_MeasureLvHeight(LV_HWND, instN) : (innerH - 16)
-    lvSlotMax := innerH - 16
+    abBarH := Cockpit_EffectiveActionBarH()
+    lvNeed := LV_HWND ? Cockpit_MeasureLvHeight(LV_HWND, instN) : (innerH - 16 - abBarH)
+    lvSlotMax := innerH - 16 - abBarH
     lvListH := lvNeed > lvSlotMax ? lvSlotMax : lvNeed
+    lvTopAbs := tpY + COCKPIT_TAB_STRIP + 8
 
-    GuiControl, Cockpit:Move, InstancesLv, % "x" . (tpX + COCKPIT_TAB_MARGIN_X) . " y" . (tpY + COCKPIT_TAB_STRIP + 8)
+    GuiControl, Cockpit:Move, InstancesLv, % "x" . (tpX + COCKPIT_TAB_MARGIN_X) . " y" . lvTopAbs
         . " w" . lvInnerW . " h" . lvListH
+
+    abSepAbsY := lvTopAbs + lvListH + 8
+    abLeft := tpX + COCKPIT_TAB_MARGIN_X
+    Cockpit_LayoutActionBar(abLeft, abSepAbsY, lvInnerW)
+
+    trendsAbsH := innerH - 22
+    if (trendsAbsH < 180)
+        trendsAbsH := 180
+    GuiControl, Cockpit:Move, TrendsPic, % "x" . abLeft . " y" . (tpY + COCKPIT_TAB_STRIP + 10) . " w" . lvInnerW . " h" . trendsAbsH
+    g_trendsLastSig := ""
 
     Cockpit_ApplyColumnsToListView()
 
@@ -3681,6 +5049,8 @@ Cockpit_MaybeRelayoutForInstanceCount(instN) {
         return
     botConfig.loadSettingsToConfig("ALL")
     Gui, Cockpit:Default
+    GUI_H := Cockpit_CalcWindowHeightForInstN(instN)
+    Gui, Cockpit:Show, NoActivate h%GUI_H%
     Cockpit_Relayout(GUI_W, GUI_H, instN)
     Cockpit_UpdateEventFilterDdl(instN)
 }

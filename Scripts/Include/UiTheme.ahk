@@ -596,6 +596,7 @@ Ui_GetCachedPen(bgr, width := 1) {
 
 Ui_ListViewSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
     global g_DarkListViews, g_DarkLVCellColors
+    Critical
 
     if (uMsg = 0x4E) { ; WM_NOTIFY from SysHeader32
         code := NumGet(lParam + 0, A_PtrSize * 2, "Int")
@@ -840,6 +841,7 @@ Ui_SubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
 }
 
 Ui_ComboSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
+    Critical
     if (uMsg = 0x0134) { ; WM_CTLCOLORLISTBOX
         DllCall("SetTextColor", "Ptr", wParam, "UInt", 0xE8E8E8)
         DllCall("SetBkColor", "Ptr", wParam, "UInt", 0x1B1715) ; #15171B (BGR)
@@ -852,6 +854,7 @@ Ui_ComboSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
 
 Ui_CheckboxSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
     global g_DarkChecks, g_DarkChkHover, g_DarkChkBg
+    Critical
 
     if (uMsg = 0x14) { ; WM_ERASEBKGND
         return 1
@@ -867,7 +870,7 @@ Ui_CheckboxSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
             bgBgr := (IsObject(g_DarkChkBg) && g_DarkChkBg.HasKey(hWnd)) ? g_DarkChkBg[hWnd] : 0x0E0C0B
             DllCall("FillRect", "Ptr", hdc, "Ptr", &rc, "Ptr", Ui_GetCachedBrush(bgBgr))
 
-            checked := DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x00F0, "Ptr", 0, "Ptr", 0) ; BM_GETCHECK
+            checked := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x00F0, "Ptr", 0, "Ptr", 0, "Ptr") ; BM_GETCHECK
             disabled := !DllCall("IsWindowEnabled", "Ptr", hWnd)
             hovered := (IsObject(g_DarkChkHover) && g_DarkChkHover.HasKey(hWnd))
             focused := (DllCall("GetFocus", "Ptr") = hWnd)
@@ -937,7 +940,7 @@ Ui_CheckboxSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
             if (len > 0 && clientW > bx + boxSize + 4) {
                 VarSetCapacity(txtBuf, (len + 1) * 2, 0)
                 DllCall("GetWindowTextW", "Ptr", hWnd, "Ptr", &txtBuf, "Int", len + 1)
-                hFont := DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x0031, "Ptr", 0, "Ptr", 0, "Ptr")
+                hFont := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x0031, "Ptr", 0, "Ptr", 0, "Ptr") ; WM_GETFONT
                 oldFont := hFont ? DllCall("SelectObject", "Ptr", hdc, "Ptr", hFont, "Ptr") : 0
                 prevBk := DllCall("SetBkMode", "Ptr", hdc, "Int", 1)
                 prevCol := DllCall("SetTextColor", "Ptr", hdc, "UInt", txtBgr)
@@ -994,6 +997,7 @@ Ui_CheckboxSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
 
 Ui_ChipCloudSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
     global g_ChipClouds
+    Critical
 
     if (uMsg = 0x14) { ; WM_ERASEBKGND
         return 1
@@ -1066,6 +1070,7 @@ Ui_ChipCloudSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
 
 Ui_TabSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
     global g_DarkTabs
+    Critical
 
     if (uMsg = 0x14) { ; WM_ERASEBKGND
         return 1
@@ -1081,12 +1086,12 @@ Ui_TabSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
             bgBgr := (IsObject(g_DarkTabs) && g_DarkTabs.HasKey(hWnd)) ? g_DarkTabs[hWnd] : 0x0E0C0B
             DllCall("FillRect", "Ptr", hdc, "Ptr", &rc, "Ptr", Ui_GetCachedBrush(bgBgr))
 
-            cnt := DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x1304, "Ptr", 0, "Ptr", 0, "Int") ; TCM_GETITEMCOUNT
-            curSel := DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x130B, "Ptr", 0, "Ptr", 0, "Int") ; TCM_GETCURSEL
+            cnt := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x1304, "Ptr", 0, "Ptr", 0, "Int") ; TCM_GETITEMCOUNT
+            curSel := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x130B, "Ptr", 0, "Ptr", 0, "Int") ; TCM_GETCURSEL
 
             paneTop := 24
             VarSetCapacity(rcTab, 16, 0)
-            if (cnt > 0 && DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x130A, "Ptr", 0, "Ptr", &rcTab)) { ; TCM_GETITEMRECT
+            if (cnt > 0 && DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x130A, "Ptr", 0, "Ptr", &rcTab, "Ptr")) { ; TCM_GETITEMRECT
                 candTop := NumGet(rcTab, 12, "Int")
                 if (candTop >= 16)
                     paneTop := candTop
@@ -1114,7 +1119,7 @@ Ui_TabSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
             Loop, %cnt% {
                 i := A_Index - 1
                 NumPut(0, rcTab, 0, "Int"), NumPut(0, rcTab, 4, "Int"), NumPut(0, rcTab, 8, "Int"), NumPut(0, rcTab, 12, "Int")
-                if (!DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x130A, "Ptr", i, "Ptr", &rcTab))
+                if (!DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x130A, "Ptr", i, "Ptr", &rcTab, "Ptr"))
                     continue
                 l := NumGet(rcTab, 0, "Int")
                 t := NumGet(rcTab, 4, "Int")
@@ -1126,7 +1131,7 @@ Ui_TabSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 NumPut(1, tci, 0, "UInt") ; TCIF_TEXT
                 NumPut(&txtBuf, tci, pszOff, "Ptr")
                 NumPut(120, tci, cchOff, "Int")
-                DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x133C, "Ptr", i, "Ptr", &tci) ; TCM_GETITEMW
+                DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", 0x133C, "Ptr", i, "Ptr", &tci, "Ptr") ; TCM_GETITEMW
                 tabTxt := StrGet(&txtBuf, "UTF-16")
 
                 if (i = curSel) {
@@ -1361,8 +1366,8 @@ Ui_ApplyDarkTheme(guiName, bgHex := "0B0C0E") {
             if (DllCall("GetComboBoxInfo", "Ptr", hCtrl, "Ptr", &cbi)) {
                 hList := NumGet(cbi, cbSize - A_PtrSize, "Ptr")
                 if (hList) {
+                    ; Do not apply DarkMode_Explorer to ComboLBox: on Win11 it paints the selected/hovered item white-on-white.
                     Ui_AllowDarkWindow(hList)
-                    DllCall("uxtheme\SetWindowTheme", "Ptr", hList, "Str", "DarkMode_Explorer", "Ptr", 0)
                 }
             }
             DllCall("comctl32\SetWindowSubclass", "Ptr", hCtrl, "Ptr", Ui_GetComboSubclassCb(), "UPtr", 6, "UPtr", 0)
@@ -1573,8 +1578,8 @@ Ui_HandleCustomDraw(lParam) {
         acc := g_DarkBtnAccents[hCtrl]
         if (state & 0x1) { ; CDIS_SELECTED
             brFill := Ui_GetCachedBrush(acc.press)
-            penBorder := Ui_GetCachedPen(acc.border, 1)
-            txtCol := 0xD0D0D0
+            penBorder := Ui_GetCachedPen(acc.hotBorder, 1)
+            txtCol := 0xE6E6E6
         } else if (state & 0x40) { ; CDIS_HOT
             brFill := Ui_GetCachedBrush(acc.hot)
             penBorder := Ui_GetCachedPen(acc.hotBorder, 1)
@@ -1587,8 +1592,8 @@ Ui_HandleCustomDraw(lParam) {
     } else if (isPrimary) {
         if (state & 0x1) { ; CDIS_SELECTED
             brFill := brPrimPress
-            penBorder := penPrim
-            txtCol := 0xD0D0D0
+            penBorder := penPrimHot
+            txtCol := 0xE6E6E6
         } else if (state & 0x40) { ; CDIS_HOT
             brFill := brPrimHot
             penBorder := penPrimHot
@@ -1602,7 +1607,7 @@ Ui_HandleCustomDraw(lParam) {
         if (state & 0x1) { ; CDIS_SELECTED
             brFill := brPress
             penBorder := penFocus
-            txtCol := 0xD0D0D0
+            txtCol := 0xE6E6E6
         } else if (state & 0x40) { ; CDIS_HOT
             brFill := brHot
             penBorder := penHot
@@ -1639,11 +1644,12 @@ Ui_HandleCustomDraw(lParam) {
         prevBk := DllCall("SetBkMode", "Ptr", hdc, "Int", 1)
         prevCol := DllCall("SetTextColor", "Ptr", hdc, "UInt", txtCol)
         pad := (right - left <= 40) ? 1 : 3
+        pressShift := ((state & 0x1) && !(state & 0x4)) ? 1 : 0
         VarSetCapacity(rcTxt, 16, 0)
         NumPut(left + pad, rcTxt, 0, "Int")
-        NumPut(top, rcTxt, 4, "Int")
+        NumPut(top + pressShift, rcTxt, 4, "Int")
         NumPut(right - pad, rcTxt, 8, "Int")
-        NumPut(bottom, rcTxt, 12, "Int")
+        NumPut(bottom + pressShift, rcTxt, 12, "Int")
         DllCall("DrawTextW", "Ptr", hdc, "Ptr", &txtBuf, "Int", len, "Ptr", &rcTxt, "UInt", 0x8025)
         if (oldFont)
             DllCall("SelectObject", "Ptr", hdc, "Ptr", oldFont, "Ptr")
