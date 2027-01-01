@@ -870,12 +870,12 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     Gui, MainBOverlay:Font, s8 Norm c9AA0A6, Segoe UI
     Gui, MainBOverlay:Add, Text, x20 y20 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine2Hwnd,
 
-    ; Tier 3: Double-Buffered GDI+ KPI Cards & Event History Strip (h=76)
+    ; Tier 3: Double-Buffered GDI+ KPI Cards (h=48)
     Gui, MainBMetrics:Destroy
     Gui, MainBMetrics:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbMetricsHwnd
     Gui, MainBMetrics:Margin, 0, 0
     Gui, MainBMetrics:Color, 0B0C0E
-    Gui, MainBMetrics:Add, Text, x0 y0 w%ovW% h76 +Hwndg_mbMetricsCanvasHwnd
+    Gui, MainBMetrics:Add, Text, x0 y0 w%ovW% h48 +Hwndg_mbMetricsCanvasHwnd
     hCanvas := Ui_NormalizeHwnd(g_mbMetricsCanvasHwnd)
     if (hCanvas) {
         g_mbMetricsCanvasHwnd := hCanvas
@@ -938,8 +938,6 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 gap := 4
                 cardY := 5
                 cardH := 38
-                footY := 47
-                footH := 24
 
                 if (Ui_EnsureGdiplus()) {
                     DllCall("gdiplus\GdipCreateFromHDC", "Ptr", dDC, "Ptr*", pG)
@@ -951,15 +949,6 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                             cx := padX + (A_Index - 1) * (cardW + gap)
                             Ui_GdipFillRoundedRect(pG, cx, cardY, cardW, cardH, 5.0, 0xFF14171F, 0xFF232836, 1.0)
                         }
-                        footW := cw - padX * 2
-                        Ui_GdipFillRoundedRect(pG, padX, footY, footW, footH, 5.0, 0xFF11141C, 0xFF202533, 1.0)
-
-                        if (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.footer) && g_mbMetricsData.footer.badge != "") {
-                            ft := g_mbMetricsData.footer
-                            bBg := ft.badgeBg ? ft.badgeBg : 0xFF1E1B2E
-                            bBd := ft.badgeBorder ? ft.badgeBorder : 0xFF473A6B
-                            Ui_GdipFillRoundedRect(pG, padX + 5, footY + 4, 42, 16, 3.0, bBg, bBd, 1.0)
-                        }
                         DllCall("gdiplus\GdipDeleteGraphics", "Ptr", pG)
                     }
                 }
@@ -968,7 +957,6 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                     fLbl := MB_CreateHudFont(10, true)
                     fSub := MB_CreateHudFont(10, false)
                     fVal := MB_CreateHudFont(14, true)
-                    fFoot := MB_CreateHudFont(11, true)
                     oldFont := DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
                     prevBk := DllCall("SetBkMode", "Ptr", dDC, "Int", 1)
                     VarSetCapacity(rcT, 16, 0)
@@ -1012,52 +1000,6 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                         }
                     }
 
-                    if (IsObject(g_mbMetricsData.footer)) {
-                        ft := g_mbMetricsData.footer
-                        textLeft := padX + 8
-                        if (ft.badge != "") {
-                            if (fLbl)
-                                DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
-                            bFg := (ft.badgeFg != "") ? ft.badgeFg : Ui_RgbToBgr(0xD8B4FE)
-                            DllCall("SetTextColor", "Ptr", dDC, "UInt", bFg)
-                            NumPut(padX + 5, rcT, 0, "Int"), NumPut(footY + 4, rcT, 4, "Int"), NumPut(padX + 47, rcT, 8, "Int"), NumPut(footY + 20, rcT, 12, "Int")
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.badge, "Int", StrLen(ft.badge), "Ptr", &rcT, "UInt", 0x0825)
-                            textLeft := padX + 53
-                        }
-
-                        if (fFoot)
-                            DllCall("SelectObject", "Ptr", dDC, "Ptr", fFoot, "Ptr")
-
-                        rightCursor := cw - padX - 6
-                        if (ft.right2Txt != "") {
-                            VarSetCapacity(rcM, 16, 0)
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.right2Txt, "Int", StrLen(ft.right2Txt), "Ptr", &rcM, "UInt", 0x0C20)
-                            w2 := NumGet(rcM, 8, "Int")
-                            r2Col := (ft.right2Col != "") ? ft.right2Col : Ui_RgbToBgr(0xC4B5FD)
-                            DllCall("SetTextColor", "Ptr", dDC, "UInt", r2Col)
-                            NumPut(rightCursor - w2 - 2, rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.right2Txt, "Int", StrLen(ft.right2Txt), "Ptr", &rcT, "UInt", 0x0826)
-                            rightCursor -= (w2 + 10)
-                        }
-
-                        if (ft.rightTxt != "") {
-                            VarSetCapacity(rcM1, 16, 0)
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.rightTxt, "Int", StrLen(ft.rightTxt), "Ptr", &rcM1, "UInt", 0x0C20)
-                            w1 := NumGet(rcM1, 8, "Int")
-                            r1Col := (ft.rightCol != "") ? ft.rightCol : Ui_RgbToBgr(0xE5C07B)
-                            DllCall("SetTextColor", "Ptr", dDC, "UInt", r1Col)
-                            NumPut(Max(textLeft, rightCursor - w1 - 2), rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.rightTxt, "Int", StrLen(ft.rightTxt), "Ptr", &rcT, "UInt", 0x0826)
-                            rightCursor := Max(textLeft, rightCursor - w1 - 8)
-                        }
-
-                        if (ft.leftTxt != "" && rightCursor > textLeft + 8) {
-                            DllCall("SetTextColor", "Ptr", dDC, "UInt", Ui_RgbToBgr(0xE7ECEF))
-                            NumPut(textLeft, rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
-                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.leftTxt, "Int", StrLen(ft.leftTxt), "Ptr", &rcT, "UInt", 0x8824)
-                        }
-                    }
-
                     DllCall("SetBkMode", "Ptr", dDC, "Int", prevBk)
                     if (oldFont)
                         DllCall("SelectObject", "Ptr", dDC, "Ptr", oldFont, "Ptr")
@@ -1067,8 +1009,6 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                         DllCall("DeleteObject", "Ptr", fSub)
                     if (fVal)
                         DllCall("DeleteObject", "Ptr", fVal)
-                    if (fFoot)
-                        DllCall("DeleteObject", "Ptr", fFoot)
                 }
 
                 if (memDC && hBmp) {
@@ -1134,7 +1074,7 @@ MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW) {
 
     tiers := [{name: "MainBToolbar", hwnd: g_mbToolbarHwnd, y: ovY, h: 30, ownKey: "g_mbToolbarOwner"}
         , {name: "MainBOverlay", hwnd: g_mbOverlayHwnd, y: ovY + 30, h: 38, ownKey: "g_mbOverlayOwner"}
-        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 76, ownKey: "g_mbMetricsOwner"}]
+        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 48, ownKey: "g_mbMetricsOwner"}]
 
     moved := (ovX != g_mbOverlayLastX || ovY != g_mbOverlayLastY)
     for _, t in tiers {
@@ -1289,51 +1229,40 @@ MB_RefreshFarmHudMetrics() {
     global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph, g_FarmEventHist
     if (!IsObject(g_FarmConfig)) {
         MB_SetMetricsPanel({cards: [{label: "WINS", sub: "", val: "0", valCol: Ui_RgbToBgr(0x4ADE80)}
-                , {label: "PACE", sub: "avg", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
-                , {label: "DUST", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]
-            , footer: {badge: "EVENT", badgeBg: 0xFF1E1B2E, badgeBorder: 0xFF473A6B, badgeFg: Ui_RgbToBgr(0xD8B4FE)
-                , leftTxt: "No target loaded", rightTxt: "", right2Txt: ""}})
+                , {label: "PACE", sub: "", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
+                , {label: "DUST", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]})
         return
     }
     targetWins := GetFarmTargetWins()
     winVal := (targetWins > 0) ? (g_FarmWins . "/" . targetWins) : (g_FarmWins . "")
     campOn := g_FarmConfig.campaignActive
     f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, campOn ? g_FarmConfig.dropPct : 0, targetWins)
+    evWins := IsObject(g_FarmEventHist) ? g_FarmEventHist.wins : 0
+    evDust := IsObject(g_FarmEventHist) ? Round(g_FarmEventHist.dust) : 0
 
-    winSub := (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
-        ? ("ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec))
-        : (campOn ? (g_FarmConfig.dropPct . "%") : "OFF")
-    winSubCol := (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
-        ? Ui_RgbToBgr(0x9AA4B4)
-        : (campOn ? Ui_RgbToBgr(0x6CC644) : Ui_RgbToBgr(0xE06C75))
+    if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
+        winSub := "ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
+    else if (evWins > g_FarmWins)
+        winSub := "tot " . FormatIntComma(evWins)
+    else
+        winSub := ""
 
     paceVal := (g_FarmWins > 0) ? (Round(g_FarmRph) . "/h") : "--"
-    paceSub := (g_FarmWins > 0) ? (Round(g_FarmAvgSec) . "s") : "avg"
+    paceSub := (g_FarmWins > 0) ? (Round(g_FarmAvgSec) . "s") : ""
 
     if (campOn) {
-        dustVal := (g_FarmWins > 0) ? FormatDustCompact(f.earned) : Format("{:.1f}", f.evPerPack)
-        dustSub := (g_FarmWins > 0) ? (FormatDustCompact(f.perHour) . "/h") : "/pack"
+        dustVal := (g_FarmWins > 0) ? FormatDustCompact(f.earned) : "0"
+        dustSub := (g_FarmWins > 0) ? (FormatDustCompact(f.perHour) . "/h") : ((evDust > 0) ? ("tot " . FormatDustCompact(evDust)) : "")
         dustCol := Ui_RgbToBgr(0xE5C07B)
     } else {
         dustVal := "Off"
-        dustSub := "promo"
+        dustSub := ""
         dustCol := Ui_RgbToBgr(0x9AA0A6)
     }
 
-    evWins := IsObject(g_FarmEventHist) ? g_FarmEventHist.wins : g_FarmWins
-    evDust := IsObject(g_FarmEventHist) ? Round(g_FarmEventHist.dust) : (campOn ? f.earned : 0)
-    evPromos := IsObject(g_FarmEventHist) ? g_FarmEventHist.promos : (campOn ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0, 2) : 0)
-    evEx := Round(evPromos * 0.1266, 1)
-
-    MB_SetMetricsPanel({cards: [{label: "WINS", sub: winSub, subCol: winSubCol, val: winVal, valCol: Ui_RgbToBgr(0x4ADE80)}
+    MB_SetMetricsPanel({cards: [{label: "WINS", sub: winSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: winVal, valCol: Ui_RgbToBgr(0x4ADE80)}
             , {label: "PACE", sub: paceSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: paceVal, valCol: Ui_RgbToBgr(0x7AA2F7)}
-            , {label: "DUST", sub: dustSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: dustVal, valCol: dustCol}]
-        , footer: {badge: "EVENT", badgeBg: 0xFF1E1B2E, badgeBorder: 0xFF473A6B, badgeFg: Ui_RgbToBgr(0xD8B4FE)
-            , leftTxt: FormatIntComma(evWins) . " wins"
-            , rightTxt: (campOn || evDust > 0) ? (FormatDustCompact(evDust) . " dust") : "No promo"
-            , rightCol: Ui_RgbToBgr(0xE5C07B)
-            , right2Txt: (evEx > 0) ? (Format("{:.1f}", evEx) . " ex") : ""
-            , right2Col: Ui_RgbToBgr(0xC4B5FD)}})
+            , {label: "DUST", sub: dustSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: dustVal, valCol: dustCol}]})
 }
 
 SetStatus(msg, colorHex := "9AA0A6") {
@@ -1509,14 +1438,13 @@ UpdateFarmHistRow(farmCfg, histObj) {
     hPromos := IsObject(histObj) ? histObj.promos : 0
     hDust := IsObject(histObj) ? Round(histObj.dust) : 0
     hSess := IsObject(histObj) ? histObj.sessions : 0
-    hEx := Round(hPromos * 0.1266, 1)
     evKey := MB_GetFarmEventKey(farmCfg)
     evLabel := RegExReplace(evKey, "^Campaign_", "")
     if (evLabel = "")
         evLabel := farmCfg.title
     winsCol := FormatIntComma(hWins) . "w"
     dustCol := FormatDustCompact(hDust) . " dust"
-    detail := (hWins > 0) ? (Format("{:.1f}", hEx) . " ex | " . hSess . " sess") : "No runs yet"
+    detail := (hWins > 0) ? (hSess . " session(s) | " . FormatDurationCompact(histObj.totalSec)) : "No runs yet"
     if (LV_GetCount() < 3)
         LV_Add("", "HIST", "EVT", winsCol, evLabel, dustCol, detail)
     else
@@ -3535,7 +3463,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     hexCacheKey := serial . "|" . runObj.hexPath
     if (g_LastPushedHex != hexCacheKey) {
         if (isFarmMode)
-            MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Pushing deck", g_mbHudDeckLabel, "4ADE80")
+            MB_UpdateOverlay("Pushing deck", g_mbHudDeckLabel, "4ADE80")
         pushRes := AdbPushFile(serial, runObj.hexPath, "/data/local/tmp/mb_run.hex")
         if (pushRes.exitCode != 0) {
             g_LastPushedHex := ""
@@ -3568,7 +3496,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     }
 
     if (isFarmMode)
-        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Starting battle", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Starting battle", g_mbHudDeckLabel, "4ADE80")
     RunWait, "%g_AdbExe%" -s %serial% shell "rm -f %g_PrefsPath% && input tap 270 815", , Hide UseErrorLevel
 
     prefDeadline := A_TickCount + 45000
@@ -3635,7 +3563,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
 
     ; Batched force-stop -> wait exit -> helper inject -> am start (single ADB shell)
     if (isFarmMode)
-        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Injecting & rebooting", g_mbHudDeckLabel, "7AA2F7")
+        MB_UpdateOverlay("Injecting & rebooting", g_mbHudDeckLabel, "7AA2F7")
     batchCmd := "am force-stop " . g_Pkg
         . "; i=0; while [ $i -lt 40 ] && pidof " . g_Pkg . " >/dev/null 2>&1; do (sleep 0.1 2>/dev/null || sleep 1); i=$((i+1)); done"
         . "; if pidof " . g_Pkg . " >/dev/null 2>&1; then rm -f " . g_PrefsPath . "; echo MB_ERR_STOP; exit 11; fi"
@@ -3702,7 +3630,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     }
 
     if (isFarmMode)
-        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Resuming battle", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Resuming battle", g_mbHudDeckLabel, "4ADE80")
     confirmDeadline := A_TickCount + 10000
     nextTap := 0
     while (A_TickCount <= confirmDeadline) {
@@ -3727,7 +3655,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
 
     Sleep, 1500
     if (isFarmMode)
-        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Claiming rewards", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Claiming rewards", g_mbHudDeckLabel, "4ADE80")
     advErr := ""
     if (!AdvancePostVictoryToLobby(serial, runObj.kind, 65, advErr, isFarmMode, outLandedInPrep)) {
         errMsg := (advErr != "") ? advErr : "Failed advancing post-victory to lobby."
@@ -3828,7 +3756,7 @@ RunExpertRandomFarm() {
 
     ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
     Gui, MainB:Hide
-    MB_UpdateOverlay("Promo Farm starting", g_mbHudDeckLabel, "4ADE80")
+    MB_UpdateOverlay("Starting farm", g_mbHudDeckLabel, "4ADE80")
     MB_RefreshFarmHudMetrics()
     MB_SyncHudButtons()
     if (g_EnableSpeed3x)
@@ -3862,7 +3790,7 @@ RunExpertRandomFarm() {
 
             if (!landedInPrep) {
                 if (!inLobby) {
-                    MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Entering lobby", g_mbHudDeckLabel, "4ADE80")
+                    MB_UpdateOverlay("Entering lobby", g_mbHudDeckLabel, "4ADE80")
                     if (!EnterCategoryLobby(g_TargetSerial, "random")) {
                         if (g_StopRequested)
                             break
@@ -3872,7 +3800,7 @@ RunExpertRandomFarm() {
                     }
                 }
                 if (stepErr = "") {
-                    MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Opening Expert", g_mbHudDeckLabel, "4ADE80")
+                    MB_UpdateOverlay("Opening Expert", g_mbHudDeckLabel, "4ADE80")
                     if (!OpenTargetBattle(g_TargetSerial, runObj.battleId, runObj.title, runObj.diff, "random", g_FarmCachedTapY, true)) {
                         if (g_StopRequested)
                             break
@@ -3946,7 +3874,7 @@ RunExpertRandomFarm() {
             UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
             UpdateFarmHistRow(g_FarmConfig, g_FarmEventHist)
             UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, targetWins, g_FarmAvgSec, g_FarmRph)
-            MB_UpdateOverlay("Win " . g_FarmWins . " done (" . Round(runSec) . "s)", g_mbHudDeckLabel, "4ADE80")
+            MB_UpdateOverlay("Last win: " . Round(runSec) . "s", g_mbHudDeckLabel, "4ADE80")
             MB_RefreshFarmHudMetrics()
         }
     } catch e {
@@ -4064,10 +3992,8 @@ OnStart:
     Gui, MainB:Hide
     MB_UpdateOverlay("BattleTry Plan starting", "0 / " . g_PlanRuns.Length() . " runs", "4ADE80")
     MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: "0/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
-            , {label: "PACE", sub: "avg", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
-            , {label: "ETA", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]
-        , footer: {badge: "PLAN", badgeBg: 0xFF16263A, badgeBorder: 0xFF2F5B8C, badgeFg: Ui_RgbToBgr(0x9CDCFE)
-            , leftTxt: g_TargetInstance, rightTxt: "BattleTry Plan", rightCol: Ui_RgbToBgr(0x9AA4B4), right2Txt: ""}})
+            , {label: "PACE", sub: "", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
+            , {label: "ETA", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]})
     MB_SyncHudButtons()
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
@@ -4117,9 +4043,7 @@ OnStart:
             pEta := (okCnt < g_PlanRuns.Length()) ? FormatDurationCompact((g_PlanRuns.Length() - okCnt) * pAvg) : "0s"
             MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: okCnt . "/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
                     , {label: "PACE", sub: Round(pAvg) . "s", subCol: Ui_RgbToBgr(0x9AA4B4), val: Round(pRph) . "/h", valCol: Ui_RgbToBgr(0x7AA2F7)}
-                    , {label: "ETA", sub: "", val: pEta, valCol: Ui_RgbToBgr(0xE5C07B)}]
-                , footer: {badge: "PLAN", badgeBg: 0xFF16263A, badgeBorder: 0xFF2F5B8C, badgeFg: Ui_RgbToBgr(0x9CDCFE)
-                    , leftTxt: g_TargetInstance, rightTxt: "BattleTry Plan", rightCol: Ui_RgbToBgr(0x9AA4B4), right2Txt: ""}})
+                    , {label: "ETA", sub: "", val: pEta, valCol: Ui_RgbToBgr(0xE5C07B)}]})
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
