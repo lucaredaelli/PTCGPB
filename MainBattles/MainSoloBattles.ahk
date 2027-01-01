@@ -40,24 +40,97 @@ global g_Paused := false
 global g_StopRequested := false
 global g_PlanRuns := []
 global g_PlanFingerprint := ""
+global g_RunMode := "plan"
+global g_EnableSpeed3x := true
+global g_FarmInfinite := true
+global g_FarmConfig := ""
+global g_FarmWins := 0, g_FarmTargetWins := 50, g_FarmStartTick := 0, g_FarmTotalSec := 0
+global g_FarmAvgSec := 0, g_FarmRph := 0
+global g_FarmRowColors := {}
+global g_FarmCachedTapY := 0
+global g_FarmPhaseStats := ""
+global g_mbHudDeckLabel := ""
+global g_LastPushedHex := ""
+global g_mbToolbarHwnd := 0, g_mbToolbarOwner := 0
+global g_HudBtnPauseHwnd := 0, g_HudBtnStopHwnd := 0, g_HudBtnSpeedHwnd := 0, g_HudBtnGuiHwnd := 0
+global g_mbOverlayHwnd := 0, g_mbOverlayOwner := 0
+global g_mbOverlayDotHwnd := 0, g_mbOverlayLine1Hwnd := 0, g_mbOverlayLine2Hwnd := 0
+global g_mbMetricsHwnd := 0, g_mbMetricsOwner := 0, g_mbMetricsLine1Hwnd := 0, g_mbMetricsLine2Hwnd := 0
+global g_mbMetricsLastL1 := "", g_mbMetricsLastL2 := ""
+global g_mbOverlayVisible := false, g_mbOverlayLastDot := "", g_mbOverlayLastL1 := "", g_mbOverlayLastL2 := ""
+global g_mbOverlayLastX := -99999, g_mbOverlayLastY := -99999, g_mbOverlayLastW := 0
 
-global uiInstDDL, uiChkStepUp, uiChkRandom, uiChkOwned, uiDelayEdit
+global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
+global uiChkStepUp, uiChkRandom, uiChkOwned, uiChkSpeed3x, uiDelayEdit
 global uiStatus, uiLV, uiBtnRefresh, uiBtnStart, uiBtnPause, uiBtnStop, uiBtnCapture, uiBtnClose
 global uiStateBadge, uiSubHeader, uiHintText, uiSkelSummary
-global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbDelayHwnd, g_mbLVHwnd, g_mbChipsHwnd
+global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbModeDDLHwnd, g_mbFarmTargetHwnd, g_mbFarmTargetFrame
+global g_mbDelayHwnd, g_mbLVHwnd, g_mbChipsHwnd
+global g_mbHdrSummary, g_mbHdrRuns
 global g_LastOwnedCnt := 0, g_LastTotalRuns := 0, g_LastUncoveredCnt := 0, g_HasPlan := false
 
-; Parse optional /instance <name> and /owned <path>
+LoadToolPrefs()
+
+; Parse optional /instance <name>, /owned <path>, /mode <plan|farm>, /farm, /target <N>, /speed3x, /speed1x
 Loop, % A_Args.Length() {
-    if (A_Args[A_Index] = "/instance" && A_Index < A_Args.Length())
+    arg := A_Args[A_Index]
+    if (arg = "/instance" && A_Index < A_Args.Length())
         g_TargetInstance := A_Args[A_Index + 1]
-    else if (A_Args[A_Index] = "/owned" && A_Index < A_Args.Length())
+    else if (arg = "/owned" && A_Index < A_Args.Length())
         g_OwnedJson := A_Args[A_Index + 1]
+    else if (arg = "/mode" && A_Index < A_Args.Length()) {
+        mVal := A_Args[A_Index + 1]
+        StringLower, mVal, mVal
+        if (mVal = "farm")
+            g_RunMode := "farm"
+    } else if (arg = "/farm") {
+        g_RunMode := "farm"
+    } else if (arg = "/speed3x") {
+        g_EnableSpeed3x := true
+    } else if (arg = "/speed1x") {
+        g_EnableSpeed3x := false
+    } else if (arg = "/target" && A_Index < A_Args.Length()) {
+        tVal := Trim(A_Args[A_Index + 1])
+        if (RegExMatch(tVal, "^\d+$")) {
+            tNum := tVal + 0
+            if (tNum <= 0) {
+                g_FarmInfinite := true
+            } else {
+                g_FarmInfinite := false
+                g_FarmTargetWins := tNum
+            }
+        }
+    }
 }
 
 DetectToolPaths()
+Menu, Tray, NoStandard
+Menu, Tray, Add, Show GUI, OnHudShowGui
+Menu, Tray, Default, Show GUI
+Menu, Tray, Add
+Menu, Tray, Add, Exit, MainBForceExit
+Menu, Tray, Tip, Main Solo Battles
 BuildGui()
 return
+
+LoadToolPrefs() {
+    global g_DataDir, g_EnableSpeed3x
+    iniPath := g_DataDir . "\settings.ini"
+    if (FileExist(iniPath)) {
+        IniRead, sp, %iniPath%, Options, speed3x, 1
+        g_EnableSpeed3x := (Trim(sp) != "0")
+    } else {
+        g_EnableSpeed3x := true
+    }
+}
+
+SaveToolPrefs() {
+    global g_DataDir, g_EnableSpeed3x
+    FileCreateDir, %g_DataDir%
+    iniPath := g_DataDir . "\settings.ini"
+    val := g_EnableSpeed3x ? "1" : "0"
+    IniWrite, %val%, %iniPath%, Options, speed3x
+}
 
 SanitizeFilename(s) {
     out := RegExReplace(Trim(s), "[^A-Za-z0-9_.\-]", "_")
@@ -75,23 +148,34 @@ GetSelectedCategories() {
 }
 
 CurrentPlanFingerprint() {
-    global g_TargetInstance, uiChkOwned
-    return g_TargetInstance . "|" . GetSelectedCategories() . "|" . (uiChkOwned ? "1" : "0")
+    global g_RunMode, g_TargetInstance, uiChkOwned
+    return g_RunMode . "|" . g_TargetInstance . "|" . GetSelectedCategories() . "|" . (uiChkOwned ? "1" : "0")
 }
 
 InvalidatePlan(reason := "") {
     global g_PlanRuns, g_PlanFingerprint, g_HasPlan, g_LastTotalRuns, g_LastUncoveredCnt, g_LastOwnedCnt
+    global g_FarmConfig, g_FarmRowColors, g_RunMode, g_FarmAvgSec, g_FarmRph
     g_PlanRuns := []
     g_PlanFingerprint := ""
     g_HasPlan := false
     g_LastTotalRuns := 0
     g_LastUncoveredCnt := 0
     g_LastOwnedCnt := 0
+    g_FarmConfig := ""
+    g_FarmAvgSec := 0
+    g_FarmRph := 0
+    g_FarmRowColors := {}
     Gui, MainB:Default
     LV_Delete()
-    UpdateSummaryChips(0, 0, 0, false)
+    if (g_RunMode = "farm")
+        UpdateFarmSummaryChips("", 0, GetFarmTargetWins(), 0, 0)
+    else
+        UpdateSummaryChips(0, 0, 0, false)
     GuiControl, MainB:+c9AA0A6, uiHintText
-    GuiControl, MainB:, uiHintText, % (reason != "") ? reason : "Click ""Refresh & Plan"" to read live RAM status and build a minimal run plan."
+    defReason := (g_RunMode = "farm")
+        ? "Click ""Refresh Target"" to load active Expert Random promo drop and best skeleton."
+        : "Click ""Refresh & Plan"" to read live RAM status and build a minimal run plan."
+    GuiControl, MainB:, uiHintText, % (reason != "") ? reason : defReason
 }
 
 DetectToolPaths() {
@@ -302,11 +386,14 @@ LoadMuMuInstances() {
 }
 
 BuildGui() {
-    global g_TargetInstance
-    global uiInstDDL, uiChkStepUp, uiChkRandom, uiChkOwned, uiDelayEdit
+    global g_TargetInstance, g_RunMode, g_FarmTargetWins, g_FarmInfinite, g_EnableSpeed3x
+    global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
+    global uiChkStepUp, uiChkRandom, uiChkOwned, uiChkSpeed3x, uiDelayEdit
     global uiStatus, uiLV, uiBtnRefresh, uiBtnStart, uiBtnPause, uiBtnStop, uiBtnCapture, uiBtnClose
     global uiStateBadge, uiSubHeader, uiHintText, uiSkelSummary
-    global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbDelayHwnd, g_mbLVHwnd, g_mbChipsHwnd
+    global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbModeDDLHwnd, g_mbFarmTargetHwnd, g_mbFarmTargetFrame
+    global g_mbDelayHwnd, g_mbLVHwnd, g_mbChipsHwnd
+    global g_mbHdrSummary, g_mbHdrRuns
 
     dpiScale := A_ScreenDPI / 96.0
     Gui, MainB:Destroy
@@ -314,7 +401,7 @@ BuildGui() {
     Gui, MainB:Color, 0B0C0E, 15171B
     Gui, MainB:Font, s9 Norm cWhite, Segoe UI
 
-    ; === Left Column (x16, w268): Target, Categories, Safety, Actions, Skeletons ===
+    ; === Left Column (x16, w268): Target, Mode & Target, Safety, Actions, Skeletons ===
     Ui_AddSectionHeader("MainB", 16, 14, 268, "TARGET INSTANCE", "7AA2F7")
     Gui, MainB:Font, s8 Norm c9AA0A6, Segoe UI
     Gui, MainB:Add, Text, x16 y32 w268 +0x80 c9AA0A6, MuMu Instance
@@ -335,38 +422,56 @@ BuildGui() {
         SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbInstDDLHwnd%
     }
 
-    Ui_AddSectionHeader("MainB", 16, 90, 268, "CATEGORIES", "7AA2F7")
+    Ui_AddSectionHeader("MainB", 16, 86, 268, "MODE && TARGET", "7AA2F7")
+    modeIdx := (g_RunMode = "farm") ? 2 : 1
+    Gui, MainB:Font, s9 Norm cWhite, Segoe UI
+    Gui, MainB:Add, DropDownList, x16 y104 w268 +Hwndg_mbModeDDLHwnd gOnModeChanged Background15171B cWhite vuiModeDDL Choose%modeIdx%, BattleTry Plan (Step-Up & Random)|Farm Expert Random (Promo Drop)
+    if (g_mbModeDDLHwnd) {
+        SendMessage, 0x0153, -1, % Round(18 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
+        SendMessage, 0x0153, 0, % Round(22 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
+        SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbModeDDLHwnd%
+    }
     Gui, MainB:Font, s9 Norm cE8E8E8, Segoe UI
-    Gui, MainB:Add, Checkbox, x16 y112 w268 h20 Checked gOnFilterChanged vuiChkStepUp, Step-Up Battles
-    Gui, MainB:Add, Checkbox, x16 y138 w268 h20 Checked gOnFilterChanged vuiChkRandom, Random Battles
+    ; Plan-mode controls (shown in Plan mode)
+    Gui, MainB:Add, Checkbox, x16 y138 w130 h20 Checked gOnFilterChanged vuiChkStepUp, Step-Up Battles
+    Gui, MainB:Add, Checkbox, x152 y138 w132 h20 Checked gOnFilterChanged vuiChkRandom, Random Battles
+    ; Farm-mode controls (shown in Farm mode)
+    chkInf := g_FarmInfinite ? "Checked" : ""
+    Gui, MainB:Add, Checkbox, x16 y138 w122 h20 %chkInf% gOnInfiniteChanged vuiChkInfinite, Infinite wins
+    Gui, MainB:Add, Text, x144 y140 w70 Right +0x80 c9AA0A6 vuiFarmTargetLbl, Target
+    disTgt := g_FarmInfinite ? "Disabled" : ""
+    Gui, MainB:Add, Edit, x222 y136 w62 h22 -E0x200 Number Right %disTgt% +Hwndg_mbFarmTargetHwnd Background15171B cWhite vuiFarmTargetEdit, %g_FarmTargetWins%
+    g_mbFarmTargetFrame := Ui_AddInputFrame("MainB", 222, 136, 62, 22)
+    Ui_PadEdit(g_mbFarmTargetHwnd, 6, 3)
 
-    Ui_AddSectionHeader("MainB", 16, 174, 268, "SAFETY && TIMING", "4ADE80")
+    Ui_AddSectionHeader("MainB", 16, 178, 268, "SAFETY && TIMING", "4ADE80")
     Gui, MainB:Font, s9 Norm cE8E8E8, Segoe UI
     Gui, MainB:Add, Checkbox, x16 y196 w268 h20 Checked gOnFilterChanged vuiChkOwned, Only cards owned by Main
-    Gui, MainB:Add, Text, x16 y227 w196 +0x80 cE8E8E8, Delay between runs (s)
-    Gui, MainB:Add, Edit, x222 y223 w62 h22 -E0x200 Number Right +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, 5
-    Ui_AddInputFrame("MainB", 222, 223, 62, 22)
+    chk3x := g_EnableSpeed3x ? "Checked" : ""
+    Gui, MainB:Add, Checkbox, x16 y218 w268 h20 %chk3x% gOnSpeed3xChanged vuiChkSpeed3x, Enable 3x speed (Ctrl+3)
+    Gui, MainB:Add, Text, x16 y246 w196 +0x80 cE8E8E8, Delay between runs (s)
+    initDelay := (g_RunMode = "farm") ? "1" : "5"
+    Gui, MainB:Add, Edit, x222 y242 w62 h22 -E0x200 Number Right +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, %initDelay%
+    Ui_AddInputFrame("MainB", 222, 242, 62, 22)
     Ui_PadEdit(g_mbDelayHwnd, 6, 3)
-    Gui, MainB:Font, s8 Norm c9AA0A6, Segoe UI
-    Gui, MainB:Add, Text, x16 y253 w268 +0x80 c9AA0A6, Checks live RAM ownership and exact copy count
 
-    Ui_AddSectionHeader("MainB", 16, 286, 268, "ACTIONS", "7AA2F7")
+    Ui_AddSectionHeader("MainB", 16, 278, 268, "ACTIONS", "7AA2F7")
     Gui, MainB:Font, s9 Bold cWhite, Segoe UI
-    Gui, MainB:Add, Button, x16 y308 w268 h28 Default gOnRefreshPlan vuiBtnRefresh BackgroundTrans, Refresh && Plan
-    Gui, MainB:Add, Button, x16 y344 w268 h28 gOnStart vuiBtnStart BackgroundTrans, Start
-    Gui, MainB:Add, Button, x16 y380 w130 h26 Disabled gOnPause vuiBtnPause BackgroundTrans, Pause
-    Gui, MainB:Add, Button, x154 y380 w130 h26 Disabled gOnStop vuiBtnStop BackgroundTrans, Stop
+    Gui, MainB:Add, Button, x16 y300 w268 h28 Default gOnRefreshPlan vuiBtnRefresh BackgroundTrans, Refresh && Plan
+    Gui, MainB:Add, Button, x16 y334 w268 h28 gOnStart vuiBtnStart BackgroundTrans, Start
+    Gui, MainB:Add, Button, x16 y368 w130 h26 Disabled gOnPause vuiBtnPause BackgroundTrans, Pause
+    Gui, MainB:Add, Button, x154 y368 w130 h26 Disabled gOnStop vuiBtnStop BackgroundTrans, Stop
 
-    Ui_AddSectionHeader("MainB", 16, 424, 268, "SKELETONS", "E5C07B")
+    Ui_AddSectionHeader("MainB", 16, 412, 268, "SKELETONS", "E5C07B")
     Gui, MainB:Font, s8 Norm c9AA0A6, Segoe UI
-    Gui, MainB:Add, Text, x16 y442 w268 +0x80 c9AA0A6 vuiSkelSummary, Checking skeletons...
+    Gui, MainB:Add, Text, x16 y430 w268 +0x80 c9AA0A6 vuiSkelSummary, Checking skeletons...
     Gui, MainB:Font, s9 Norm cWhite, Segoe UI
-    Gui, MainB:Add, Button, x16 y462 w268 h26 gOnCaptureSkeleton vuiBtnCapture BackgroundTrans, Capture Skeleton
+    Gui, MainB:Add, Button, x16 y450 w268 h26 gOnCaptureSkeleton vuiBtnCapture BackgroundTrans, Capture Skeleton
 
     ; === Vertical Divider ===
     Gui, MainB:Add, Progress, x298 y16 w1 h490 Background22262E c22262E, 100
 
-    ; === Right Column (x312, w652): Header, Plan Summary Chips, Planned Runs ===
+    ; === Right Column (x312, w652): Header, Summary Chips, Session/Plan ListView ===
     Gui, MainB:Font, s12 Bold cWhite, Segoe UI
     Gui, MainB:Add, Text, x312 y14 w470 +0x4080, Main Solo Battles
     Gui, MainB:Font, s8 Bold c6CC644, Segoe UI
@@ -374,10 +479,10 @@ BuildGui() {
     Gui, MainB:Font, s8 Norm cB8C4D0, Segoe UI
     Gui, MainB:Add, Text, x312 y38 w652 +0x80 vuiSubHeader, BattleTry planner and instant-clear runner
 
-    Ui_AddSectionHeader("MainB", 312, 60, 652, "PLAN SUMMARY", "E5C07B")
+    g_mbHdrSummary := Ui_AddSectionHeader("MainB", 312, 60, 652, "PLAN SUMMARY", "E5C07B")
     g_mbChipsHwnd := Ui_CreateDynamicChipCloud("MainB", 312, 78, 652, 44, "0B0C0E", 8)
 
-    Ui_AddSectionHeader("MainB", 312, 128, 652, "PLANNED RUNS", "7AA2F7")
+    g_mbHdrRuns := Ui_AddSectionHeader("MainB", 312, 128, 652, "PLANNED RUNS", "7AA2F7")
     Gui, MainB:Font, s8 Norm c9AA0A6, Segoe UI
     Gui, MainB:Add, Text, x312 y145 w652 +0x80 c9AA0A6 vuiHintText, Click "Refresh & Plan" to read live RAM status and build a minimal run plan.
 
@@ -393,35 +498,568 @@ BuildGui() {
 
     ; Apply PTCGPB dark theme & semantic button accents
     Ui_ApplyDarkTheme("MainB")
-    if (g_mbDelayHwnd) {
-        padPx := Round(6 * dpiScale)
-        SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbDelayHwnd% ; EM_SETMARGINS scaled by DPI
-    }
+    padPx := Round(6 * dpiScale)
+    if (g_mbDelayHwnd)
+        SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbDelayHwnd%
+    if (g_mbFarmTargetHwnd)
+        SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbFarmTargetHwnd%
     Ui_SetButtonAccent("MainB", "uiBtnRefresh", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
     Ui_SetButtonAccent("MainB", "uiBtnStart",   0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
     Ui_SetButtonAccent("MainB", "uiBtnStop",    0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
 
     Gui, MainB:Show, w980 h566
 
-    Ui_FitListViewCols(g_mbLVHwnd, [32, 62, 78, 148, 145, 0], 6)
+    Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
     Ui_LockListViewHeader(g_mbLVHwnd)
 
     RefreshSkeletonSummary()
-    UpdateSummaryChips(0, 0, 0, false)
+    SyncModeUiState()
+    if (g_RunMode = "farm") {
+        GuiControl, MainB:, uiHintText, Click "Refresh Target" to load active Expert Random promo drop and best skeleton.
+        UpdateFarmSummaryChips("", 0, GetFarmTargetWins(), 0, 0)
+    } else {
+        UpdateSummaryChips(0, 0, 0, false)
+    }
+}
+
+GetFarmTargetWins() {
+    global uiFarmTargetEdit, g_FarmTargetWins, g_FarmInfinite
+    if (g_FarmInfinite)
+        return 0
+    val := Trim(uiFarmTargetEdit)
+    if (val = "" || !RegExMatch(val, "^\d+$") || (val + 0) <= 0)
+        return Max(1, g_FarmTargetWins)
+    g_FarmTargetWins := val + 0
+    return g_FarmTargetWins
+}
+
+; Official PTCGP 5-card Promo Pack duplicate Shinedust EV model:
+;   1x 4-Diamond ex @ 12.66% x 720 dust = 91.152
+;   1x 3-Diamond    @ 15.82% x 240 dust = 37.968
+;   3x 1-Diamond    @ 23.84% (71.52%) x 20 dust = 14.304
+; Total EV = 143.424 Shinedust / promo pack
+CalcPromoDustEV(dropPct := 100) {
+    return 143.424 * (dropPct / 100.0)
+}
+
+CalcPromoDustForecast(wins, rph, dropPct, targetWins := 0) {
+    evPerPack := 143.424
+    evPerWin := CalcPromoDustEV(dropPct)
+    earned := Round(wins * evPerWin)
+    perHour := Round(rph * evPerWin)
+    return {evPerPack: evPerPack
+        , evPerWin: evPerWin
+        , earned: earned
+        , perHour: perHour
+        , proj1h: perHour
+        , proj4h: perHour * 4
+        , proj8h: perHour * 8
+        , targetTotal: (targetWins > 0) ? Round(targetWins * evPerWin) : 0
+        , expEx: Round(wins * (dropPct / 100.0) * 0.1266, 1)}
+}
+
+FormatDustCompact(n) {
+    val := Round(n + 0)
+    if (val >= 10000)
+        return RTrim(RTrim(Format("{:.1f}", val / 1000.0), "0"), ".") . "k"
+    return FormatIntComma(val)
+}
+
+FormatDurationCompact(sec) {
+    s := Round(sec + 0)
+    if (s < 0)
+        s := 0
+    if (s < 60)
+        return s . "s"
+    if (s < 3600) {
+        m := s // 60
+        rem := Mod(s, 60)
+        return (rem > 0) ? (m . "m " . rem . "s") : (m . "m")
+    }
+    h := s // 3600
+    m := Mod(s // 60, 60)
+    return h . "h " . m . "m"
+}
+
+SyncModeUiState() {
+    global g_RunMode, g_Running, g_FarmInfinite
+    global g_mbFarmTargetFrame, g_mbHdrSummary, g_mbHdrRuns
+    if (g_RunMode = "farm") {
+        GuiControl, MainB:Hide, uiChkStepUp
+        GuiControl, MainB:Hide, uiChkRandom
+        GuiControl, MainB:Show, uiChkInfinite
+        GuiControl, MainB:Show, uiFarmTargetLbl
+        GuiControl, MainB:Show, uiFarmTargetEdit
+        Ui_SetHwndsVisible("MainB", g_mbFarmTargetFrame, true)
+        if (!g_Running) {
+            GuiControl, MainB:Enable, uiChkInfinite
+            if (g_FarmInfinite)
+                GuiControl, MainB:Disable, uiFarmTargetEdit
+            else
+                GuiControl, MainB:Enable, uiFarmTargetEdit
+        } else {
+            GuiControl, MainB:Disable, uiChkInfinite
+            GuiControl, MainB:Disable, uiFarmTargetEdit
+        }
+        if (IsObject(g_mbHdrSummary) && g_mbHdrSummary.txt)
+            GuiControl, MainB:, % g_mbHdrSummary.txt, FARM SUMMARY
+        if (IsObject(g_mbHdrRuns) && g_mbHdrRuns.txt)
+            GuiControl, MainB:, % g_mbHdrRuns.txt, FARM SESSION
+        GuiControl, MainB:, uiBtnRefresh, Refresh Target
+        GuiControl, MainB:, uiBtnStart, Start Farm
+        GuiControl, MainB:, uiSubHeader, Expert Random Battle promo & Shinedust farmer
+    } else {
+        GuiControl, MainB:Hide, uiChkInfinite
+        GuiControl, MainB:Hide, uiFarmTargetLbl
+        GuiControl, MainB:Hide, uiFarmTargetEdit
+        Ui_SetHwndsVisible("MainB", g_mbFarmTargetFrame, false)
+        GuiControl, MainB:Show, uiChkStepUp
+        GuiControl, MainB:Show, uiChkRandom
+        if (!g_Running) {
+            GuiControl, MainB:Enable, uiChkStepUp
+            GuiControl, MainB:Enable, uiChkRandom
+        }
+        if (IsObject(g_mbHdrSummary) && g_mbHdrSummary.txt)
+            GuiControl, MainB:, % g_mbHdrSummary.txt, PLAN SUMMARY
+        if (IsObject(g_mbHdrRuns) && g_mbHdrRuns.txt)
+            GuiControl, MainB:, % g_mbHdrRuns.txt, PLANNED RUNS
+        GuiControl, MainB:, uiBtnRefresh, Refresh && Plan
+        GuiControl, MainB:, uiBtnStart, Start
+        GuiControl, MainB:, uiSubHeader, BattleTry planner and instant-clear runner
+    }
+}
+
+FormatUtcCompact(ts) {
+    if (RegExMatch(ts, "^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})", m))
+        return m1 . "-" . m2 . "-" . m3 . " " . m4 . ":" . m5 . " UTC"
+    return ts
 }
 
 MainBGuiClose:
     if (g_Running) {
-        MsgBox, 0x24, Main Solo Battles, A run is currently in progress. Stop and close?
-        IfMsgBox, No
+        MsgBox, 0x23, Main Solo Battles, A run is currently in progress.`n`nYes = Hide window to MuMu status bar`nNo = Stop run and exit`nCancel = Keep window open
+        IfMsgBox, Yes
+        {
+            Gui, MainB:Hide
+            return
+        }
+        IfMsgBox, Cancel
             return
     }
+    Goto, MainBForceExit
+
+MainBForceExit:
     g_StopRequested := true
     g_Paused := false
+    MB_HideOverlay()
     SafeFileDelete(g_DataDir . "\_screen.png")
     if (g_pToken)
         Gdip_Shutdown(g_pToken)
     ExitApp
+
+;===============================================================================
+; 3-Tier Docked MuMu HUD: Toolbar + Status Bar + Metrics/Shinedust Bar
+; (zero focus steal, owner Z-order, matches PTCGPB visual language)
+;===============================================================================
+
+MB_GetMuMuTopHwnd(instName) {
+    if (instName = "")
+        return 0
+    return WinExist(instName . " ahk_class Qt5156QWindowIcon")
+}
+
+MB_GetMuMuRenderHwnd(instName) {
+    topHwnd := MB_GetMuMuTopHwnd(instName)
+    if (!topHwnd || DllCall("IsIconic", "Ptr", topHwnd))
+        return 0
+    rHwnd := DllCall("FindWindowEx", "Ptr", topHwnd, "Ptr", 0, "Str", "nemuwin", "Str", "nemudisplay", "Ptr")
+    if (!rHwnd)
+        rHwnd := DllCall("FindWindowEx", "Ptr", topHwnd, "Ptr", 0, "Str", "Qt5156QWindowIcon", "Str", "MuMuNxDevice", "Ptr")
+    return rHwnd
+}
+
+; Sends Ctrl+1/2/3 directly to MuMu's Qt input child window (zero focus steal).
+; Safe no-op on clients without SpeedMod.
+MB_SetGameSpeed(instName, speed) {
+    if (speed < 1 || speed > 3)
+        return false
+    hwndMain := MB_GetMuMuTopHwnd(instName)
+    if (!hwndMain)
+        return false
+    ControlGet, hwndCtrl, Hwnd,, Qt5156QWindowIcon1, ahk_id %hwndMain%
+    if (!hwndCtrl)
+        return false
+
+    vk := 0x30 + speed
+    sc := speed + 1
+    lParamDown := (sc << 16) | 1
+    lParamUp := 0xC0000001 | (sc << 16)
+
+    ; Scan codes: Ctrl = 0x1D, '1'..'3' = 0x02..0x04
+    PostMessage, 0x100, 0x11, 0x001D0001,, ahk_id %hwndCtrl% ; WM_KEYDOWN VK_CONTROL
+    sent := !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x100, %vk%, %lParamDown%,, ahk_id %hwndCtrl% ; WM_KEYDOWN '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, %vk%, %lParamUp%,, ahk_id %hwndCtrl% ; WM_KEYUP '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, 0x11, 0xC01D0001,, ahk_id %hwndCtrl% ; WM_KEYUP VK_CONTROL
+    sent := sent && !ErrorLevel
+    return sent
+}
+
+MB_ShowOwnedAtOwnerZ(guiName, guiHwnd, ownerHwnd, x, y, w := 0, h := 0) {
+    if (!guiHwnd || !ownerHwnd)
+        return
+    if (DllCall("IsIconic", "Ptr", ownerHwnd))
+        return
+    if (!DllCall("IsWindowVisible", "Ptr", guiHwnd)) {
+        if (w > 0 && h > 0)
+            Gui, %guiName%:Show, Hide x%x% y%y% w%w% h%h%
+        else
+            Gui, %guiName%:Show, Hide x%x% y%y%
+    }
+    insertAfter := DllCall("GetWindow", "Ptr", ownerHwnd, "UInt", 3, "Ptr") ; GW_HWNDPREV
+    while (insertAfter = guiHwnd)
+        insertAfter := DllCall("GetWindow", "Ptr", insertAfter, "UInt", 3, "Ptr")
+    flags := 0x0250 ; SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+    if (w <= 0 || h <= 0)
+        flags |= 0x0001 ; SWP_NOSIZE
+    DllCall("SetWindowPos", "Ptr", guiHwnd, "Ptr", insertAfter
+        , "Int", x, "Int", y, "Int", w, "Int", h, "UInt", flags)
+}
+
+MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
+    global g_mbToolbarHwnd, g_mbToolbarOwner, g_HudBtnPauseHwnd, g_HudBtnStopHwnd, g_HudBtnSpeedHwnd, g_HudBtnGuiHwnd
+    global g_mbOverlayHwnd, g_mbOverlayOwner, g_mbOverlayDotHwnd, g_mbOverlayLine1Hwnd, g_mbOverlayLine2Hwnd
+    global g_mbMetricsHwnd, g_mbMetricsOwner, g_mbMetricsLine1Hwnd, g_mbMetricsLine2Hwnd
+    global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2, g_mbMetricsLastL1, g_mbMetricsLastL2
+    global g_mbOverlayLastX, g_mbOverlayLastY, g_mbOverlayLastW
+    global HudBtnPause, HudBtnStop, HudBtnSpeed, HudBtnGui
+
+    needBuild := (ovW != g_mbOverlayLastW
+        || !g_mbToolbarHwnd || !DllCall("IsWindow", "Ptr", g_mbToolbarHwnd)
+        || !g_mbOverlayHwnd || !DllCall("IsWindow", "Ptr", g_mbOverlayHwnd)
+        || !g_mbMetricsHwnd || !DllCall("IsWindow", "Ptr", g_mbMetricsHwnd))
+    if (!needBuild)
+        return
+
+    ; Tier 1: Action Toolbar (h=30)
+    gap := 3
+    btnW := Floor((ovW - gap * 5) / 4)
+    x1 := gap
+    x2 := x1 + btnW + gap
+    x3 := x2 + btnW + gap
+    x4 := x3 + btnW + gap
+    btnW4 := ovW - x4 - gap
+
+    Gui, MainBToolbar:Destroy
+    Gui, MainBToolbar:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbToolbarHwnd
+    Gui, MainBToolbar:Margin, 0, 0
+    Gui, MainBToolbar:Color, 0B0C0E, 15171B
+    Gui, MainBToolbar:Add, Progress, x0 y0 w%ovW% h1 Background22262E c22262E Disabled, 100
+    Gui, MainBToolbar:Font, s8 Bold cWhite, Segoe UI
+    Gui, MainBToolbar:Add, Button, x%x1% y3 w%btnW% h24 vHudBtnPause gOnHudPauseResume +Hwndg_HudBtnPauseHwnd BackgroundTrans, Pause
+    Gui, MainBToolbar:Add, Button, x%x2% y3 w%btnW% h24 vHudBtnStop gOnHudStop +Hwndg_HudBtnStopHwnd BackgroundTrans, Stop
+    Gui, MainBToolbar:Add, Button, x%x3% y3 w%btnW% h24 vHudBtnSpeed gOnHudToggleSpeed +Hwndg_HudBtnSpeedHwnd BackgroundTrans, 3x
+    Gui, MainBToolbar:Add, Button, x%x4% y3 w%btnW4% h24 vHudBtnGui gOnHudToggleGui +Hwndg_HudBtnGuiHwnd BackgroundTrans, GUI
+    Ui_ApplyDarkTheme("MainBToolbar")
+    Ui_SetButtonAccent("MainBToolbar", "HudBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
+    Ui_SetButtonAccent("MainBToolbar", "HudBtnGui",  0x12485B, 0x185C74, 0x0D3645, 0x247A99, 0x38BDF8)
+
+    ; Tier 2: Live Status Bar (h=38)
+    txtW := ovW - 26
+    Gui, MainBOverlay:Destroy
+    Gui, MainBOverlay:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbOverlayHwnd
+    Gui, MainBOverlay:Margin, 0, 0
+    Gui, MainBOverlay:Color, 0B0C0E
+    Gui, MainBOverlay:Add, Progress, x0 y0 w%ovW% h1 Background22262E c22262E Disabled, 100
+    Gui, MainBOverlay:Font, s10 Norm c%dotHex%, Segoe UI
+    Gui, MainBOverlay:Add, Text, x6 y2 w12 h18 Center BackgroundTrans +Hwndg_mbOverlayDotHwnd, % Chr(0x25CF)
+    Gui, MainBOverlay:Font, s8 Bold cE7ECEF, Segoe UI
+    Gui, MainBOverlay:Add, Text, x20 y4 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine1Hwnd,
+    Gui, MainBOverlay:Font, s8 Norm c9AA0A6, Segoe UI
+    Gui, MainBOverlay:Add, Text, x20 y20 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine2Hwnd,
+
+    ; Tier 3: Metrics & Shinedust Forecast Bar (h=44)
+    mTxtW := ovW - 16
+    Gui, MainBMetrics:Destroy
+    Gui, MainBMetrics:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbMetricsHwnd
+    Gui, MainBMetrics:Margin, 0, 0
+    Gui, MainBMetrics:Color, 111318
+    Gui, MainBMetrics:Add, Progress, x0 y0 w%ovW% h1 Background22262E c22262E Disabled, 100
+    Gui, MainBMetrics:Add, Progress, x0 y43 w%ovW% h1 Background22262E c22262E Disabled, 100
+    Gui, MainBMetrics:Font, s8 Bold cE7ECEF, Segoe UI
+    Gui, MainBMetrics:Add, Text, x8 y5 w%mTxtW% h16 +0x80 BackgroundTrans +Hwndg_mbMetricsLine1Hwnd,
+    Gui, MainBMetrics:Font, s8 Norm cB8C4D0, Segoe UI
+    Gui, MainBMetrics:Add, Text, x8 y23 w%mTxtW% h16 +0x80 BackgroundTrans +Hwndg_mbMetricsLine2Hwnd,
+
+    g_mbToolbarOwner := 0
+    g_mbOverlayOwner := 0
+    g_mbMetricsOwner := 0
+    g_mbOverlayLastDot := dotHex
+    g_mbOverlayLastL1 := ""
+    g_mbOverlayLastL2 := ""
+    g_mbMetricsLastL1 := ""
+    g_mbMetricsLastL2 := ""
+    g_mbOverlayLastX := -99999
+    g_mbOverlayLastY := -99999
+    g_mbOverlayLastW := ovW
+    MB_SyncHudButtons()
+}
+
+MB_SyncHudButtons() {
+    global g_Running, g_Paused, g_EnableSpeed3x, g_mbToolbarHwnd
+    if (!g_mbToolbarHwnd || !DllCall("IsWindow", "Ptr", g_mbToolbarHwnd))
+        return
+    if (!g_Running) {
+        GuiControl, MainBToolbar:, HudBtnPause, Start
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnPause", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+        GuiControl, MainBToolbar:Disable, HudBtnStop
+    } else if (g_Paused) {
+        GuiControl, MainBToolbar:, HudBtnPause, Resume
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnPause", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
+        GuiControl, MainBToolbar:Enable, HudBtnStop
+    } else {
+        GuiControl, MainBToolbar:, HudBtnPause, Pause
+        Ui_ClearButtonAccent("MainBToolbar", "HudBtnPause")
+        GuiControl, MainBToolbar:Enable, HudBtnStop
+    }
+    GuiControl, MainBToolbar:, HudBtnSpeed, % g_EnableSpeed3x ? "3x" : "1x"
+    if (g_EnableSpeed3x)
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnSpeed", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
+    else
+        Ui_ClearButtonAccent("MainBToolbar", "HudBtnSpeed")
+}
+
+MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW) {
+    global g_mbToolbarHwnd, g_mbToolbarOwner
+    global g_mbOverlayHwnd, g_mbOverlayOwner
+    global g_mbMetricsHwnd, g_mbMetricsOwner
+    global g_mbOverlayLastX, g_mbOverlayLastY
+
+    if (DllCall("IsIconic", "Ptr", ownerHwnd)) {
+        for _, h in [g_mbToolbarHwnd, g_mbOverlayHwnd, g_mbMetricsHwnd] {
+            if (h && DllCall("IsWindowVisible", "Ptr", h))
+                DllCall("ShowWindow", "Ptr", h, "Int", 0) ; SW_HIDE
+        }
+        return
+    }
+
+    tiers := [{name: "MainBToolbar", hwnd: g_mbToolbarHwnd, y: ovY, h: 30, ownKey: "g_mbToolbarOwner"}
+        , {name: "MainBOverlay", hwnd: g_mbOverlayHwnd, y: ovY + 30, h: 38, ownKey: "g_mbOverlayOwner"}
+        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 44, ownKey: "g_mbMetricsOwner"}]
+
+    moved := (ovX != g_mbOverlayLastX || ovY != g_mbOverlayLastY)
+    for _, t in tiers {
+        if (!t.hwnd || !DllCall("IsWindow", "Ptr", t.hwnd))
+            continue
+        isVis := DllCall("IsWindowVisible", "Ptr", t.hwnd)
+        curOwn := (t.name = "MainBToolbar") ? g_mbToolbarOwner : ((t.name = "MainBOverlay") ? g_mbOverlayOwner : g_mbMetricsOwner)
+        if (curOwn != ownerHwnd) {
+            gName := t.name
+            Gui, %gName%:+Owner%ownerHwnd%
+            if (t.name = "MainBToolbar")
+                g_mbToolbarOwner := ownerHwnd
+            else if (t.name = "MainBOverlay")
+                g_mbOverlayOwner := ownerHwnd
+            else
+                g_mbMetricsOwner := ownerHwnd
+            isVis := 0
+        }
+        if (!isVis)
+            MB_ShowOwnedAtOwnerZ(t.name, t.hwnd, ownerHwnd, ovX, t.y, ovW, t.h)
+        else if (moved)
+            DllCall("SetWindowPos", "Ptr", t.hwnd, "Ptr", 0
+                , "Int", ovX, "Int", t.y, "Int", 0, "Int", 0, "UInt", 0x0015) ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+    }
+    g_mbOverlayLastX := ovX
+    g_mbOverlayLastY := ovY
+}
+
+MB_UpdateOverlay(line1, line2 := "", dotHex := "4ADE80") {
+    global g_TargetInstance, g_mbOverlayVisible
+    global g_mbOverlayDotHwnd, g_mbOverlayLine1Hwnd, g_mbOverlayLine2Hwnd
+    global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2
+
+    ownerHwnd := MB_GetMuMuTopHwnd(g_TargetInstance)
+    if (!ownerHwnd) {
+        if (g_mbOverlayVisible)
+            MB_HideOverlayWindowsOnly()
+        return
+    }
+    WinGetPos, oX, oY, oW, oH, ahk_id %ownerHwnd%
+    if (oW <= 0 || oH <= 0) {
+        if (g_mbOverlayVisible)
+            MB_HideOverlayWindowsOnly()
+        return
+    }
+    ovW := Max(275, oW - 8)
+    ovX := oX + 4
+    ovY := oY + oH
+
+    MB_EnsureHudCreated(ovW, dotHex)
+    c1 := Trim(RegExReplace(line1, "[\r\n\t]+", " "))
+    c2 := Trim(RegExReplace(line2, "[\r\n\t]+", " "))
+    if (c1 != g_mbOverlayLastL1) {
+        GuiControl, MainBOverlay:, %g_mbOverlayLine1Hwnd%, %c1%
+        g_mbOverlayLastL1 := c1
+    }
+    if (c2 != g_mbOverlayLastL2) {
+        GuiControl, MainBOverlay:, %g_mbOverlayLine2Hwnd%, %c2%
+        g_mbOverlayLastL2 := c2
+    }
+    if (dotHex != g_mbOverlayLastDot) {
+        Gui, MainBOverlay:Font, s10 Norm c%dotHex%, Segoe UI
+        GuiControl, MainBOverlay:Font, %g_mbOverlayDotHwnd%
+        g_mbOverlayLastDot := dotHex
+    }
+    MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW)
+
+    if (!g_mbOverlayVisible) {
+        g_mbOverlayVisible := true
+        SetTimer, MB_OverlayRepositionTimer, 500
+    }
+}
+
+MB_UpdateMetrics(mLine1, mLine2 := "") {
+    global g_mbMetricsHwnd, g_mbMetricsLine1Hwnd, g_mbMetricsLine2Hwnd, g_mbMetricsLastL1, g_mbMetricsLastL2
+    if (!g_mbMetricsHwnd || !DllCall("IsWindow", "Ptr", g_mbMetricsHwnd))
+        return
+    c1 := Trim(RegExReplace(mLine1, "[\r\n\t]+", " "))
+    c2 := Trim(RegExReplace(mLine2, "[\r\n\t]+", " "))
+    if (c1 != g_mbMetricsLastL1) {
+        GuiControl, MainBMetrics:, %g_mbMetricsLine1Hwnd%, %c1%
+        g_mbMetricsLastL1 := c1
+    }
+    if (c2 != g_mbMetricsLastL2) {
+        GuiControl, MainBMetrics:, %g_mbMetricsLine2Hwnd%, %c2%
+        g_mbMetricsLastL2 := c2
+    }
+}
+
+MB_HideOverlayWindowsOnly() {
+    global g_mbToolbarHwnd, g_mbOverlayHwnd, g_mbMetricsHwnd
+    for _, h in [g_mbToolbarHwnd, g_mbOverlayHwnd, g_mbMetricsHwnd] {
+        if (h && DllCall("IsWindowVisible", "Ptr", h))
+            DllCall("ShowWindow", "Ptr", h, "Int", 0)
+    }
+}
+
+MB_HideOverlay() {
+    global g_mbOverlayVisible, g_mbToolbarOwner, g_mbOverlayOwner, g_mbMetricsOwner
+    SetTimer, MB_OverlayRepositionTimer, Off
+    g_mbOverlayVisible := false
+    g_mbToolbarOwner := 0
+    g_mbOverlayOwner := 0
+    g_mbMetricsOwner := 0
+    MB_HideOverlayWindowsOnly()
+}
+
+MB_OverlayRepositionTimer:
+    if (!g_mbOverlayVisible) {
+        SetTimer, MB_OverlayRepositionTimer, Off
+        return
+    }
+    ovOwner := MB_GetMuMuTopHwnd(g_TargetInstance)
+    if (!ovOwner || DllCall("IsIconic", "Ptr", ovOwner)) {
+        MB_HideOverlayWindowsOnly()
+        return
+    }
+    WinGetPos, ovOX, ovOY, ovOW, ovOH, ahk_id %ovOwner%
+    if (ovOW <= 0 || ovOH <= 0)
+        return
+    ovNW := Max(275, ovOW - 8)
+    MB_EnsureHudCreated(ovNW)
+    MB_SyncHudPosition(ovOwner, ovOX + 4, ovOY + ovOH, ovNW)
+return
+
+OnHudPauseResume:
+    if (g_Running)
+        Gosub, OnPause
+    else
+        SetTimer, MB_StartFromHudTimer, -10
+return
+
+MB_StartFromHudTimer:
+    Gosub, OnStart
+return
+
+OnHudStop:
+    if (g_Running)
+        Gosub, OnStop
+return
+
+OnHudToggleSpeed:
+    g_EnableSpeed3x := !g_EnableSpeed3x
+    GuiControl, MainB:, uiChkSpeed3x, % g_EnableSpeed3x ? 1 : 0
+    SaveToolPrefs()
+    MB_SyncHudButtons()
+    if (g_Running)
+        MB_SetGameSpeed(g_TargetInstance, g_EnableSpeed3x ? 3 : 1)
+    if (g_RunMode = "farm") {
+        UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, GetFarmTargetWins(), g_FarmAvgSec, g_FarmRph)
+        MB_RefreshFarmHudMetrics()
+    }
+    SetStatus(g_EnableSpeed3x ? "3x speed enabled (Ctrl+3)." : "3x speed disabled (1x).", "9AA0A6")
+return
+
+OnHudToggleGui:
+    if (g_mbMainHwnd && DllCall("IsWindowVisible", "Ptr", g_mbMainHwnd))
+        Gui, MainB:Hide
+    else
+        Gui, MainB:Show
+return
+
+OnHudShowGui:
+    Gui, MainB:Show
+return
+
+MB_RefreshFarmHudMetrics() {
+    global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph
+    if (!IsObject(g_FarmConfig)) {
+        MB_UpdateMetrics("Wins: 0", "No target loaded")
+        return
+    }
+    targetWins := GetFarmTargetWins()
+    winTxt := (targetWins > 0) ? (g_FarmWins . "/" . targetWins) : g_FarmWins
+    campOn := g_FarmConfig.campaignActive
+    promos := campOn ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
+    f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, campOn ? g_FarmConfig.dropPct : 0, targetWins)
+    evTxt := Format("{:.1f}", f.evPerPack)
+
+    if (g_FarmWins <= 0) {
+        m1 := "Wins: " . winTxt . (campOn ? (" | Drop: " . g_FarmConfig.dropPct . "%") : " | Campaign off")
+        if (campOn && targetWins > 0)
+            m2 := "Goal: ~" . FormatDustCompact(f.targetTotal) . " dust (" . evTxt . "/pack)"
+        else
+            m2 := campOn ? ("EV: " . evTxt . " dust/pack | Measuring...") : "Measuring pace..."
+        MB_UpdateMetrics(m1, m2)
+        return
+    }
+
+    rphInt := Round(g_FarmRph)
+    avgInt := Round(g_FarmAvgSec)
+    if (campOn) {
+        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0) {
+            etaSec := (targetWins - g_FarmWins) * g_FarmAvgSec
+            m1 := "Wins: " . winTxt . " | ~" . promos . " promo | " . rphInt . "/h"
+            m2 := "Dust: ~" . FormatDustCompact(f.earned) . "/~" . FormatDustCompact(f.targetTotal) . " | ETA " . FormatDurationCompact(etaSec)
+        } else {
+            m1 := "Wins: " . winTxt . " | Promos: ~" . promos . " | " . rphInt . "/h"
+            m2 := "Avg: " . avgInt . "s | Dust: ~" . FormatDustCompact(f.earned) . " (~" . FormatDustCompact(f.perHour) . "/h)"
+        }
+    } else {
+        m1 := "Wins: " . winTxt . " | " . rphInt . "/h"
+        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
+            m2 := "Avg: " . avgInt . "s | ETA: " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
+        else
+            m2 := "Avg: " . avgInt . "s | Campaign inactive"
+    }
+    MB_UpdateMetrics(m1, m2)
+}
 
 SetStatus(msg, colorHex := "9AA0A6") {
     clean := RegExReplace(msg, "[\r\n\t]+", " ")
@@ -499,20 +1137,168 @@ UpdateSummaryChips(totalRuns, uncCnt, ownedCnt, hasPlan) {
     Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
 }
 
+UpdateFarmSummaryChips(farmCfg, wins, targetWins, avgSec, rph) {
+    global g_mbChipsHwnd, g_TargetInstance, g_EnableSpeed3x
+    if (!g_mbChipsHwnd)
+        return
+    chips := []
+    chips.Push({text: "Target: " . g_TargetInstance, bg: 0x171A21, border: 0x2E3442, fg: 0xDCE2EC, bold: true})
+    if (g_EnableSpeed3x)
+        chips.Push({text: "Speed: 3x", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+    if (!IsObject(farmCfg)) {
+        chips.Push({text: "No target loaded", bg: 0x171A21, border: 0x2E3442, fg: 0x9AA0A6})
+        Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
+        return
+    }
+    if (farmCfg.campaignActive)
+        chips.Push({text: "Drop: " . farmCfg.dropPct . "% Promo", bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644, bold: true})
+    else
+        chips.Push({text: "Campaign: Inactive", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B, bold: true})
+    if (farmCfg.skelMissing > 0)
+        chips.Push({text: "Deck: Missing " . farmCfg.skelMissing, bg: 0x3A1D22, border: 0x8F383D, fg: 0xE06C75, bold: true})
+    else if (farmCfg.skelName != "")
+        chips.Push({text: "Deck: " . farmCfg.skelName, bg: 0x171A21, border: 0x2E3442, fg: 0xC5D4F7})
+    winTxt := (targetWins > 0) ? (wins . "/" . targetWins) : wins
+    chips.Push({text: "Wins: " . winTxt, bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644})
+    if (farmCfg.campaignActive) {
+        f := CalcPromoDustForecast(wins, rph, farmCfg.dropPct, targetWins)
+        if (wins > 0) {
+            if (rph > 0)
+                chips.Push({text: "Rate: " . Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+            chips.Push({text: "Dust: ~" . FormatDustCompact(f.earned) . " (~" . FormatDustCompact(f.perHour) . "/h)", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
+            chips.Push({text: "ex: ~" . Format("{:.1f}", f.expEx), bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
+        } else {
+            chips.Push({text: "EV: " . Format("{:.1f}", f.evPerPack) . " dust/pack", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
+            if (targetWins > 0)
+                chips.Push({text: "Goal: ~" . FormatDustCompact(f.targetTotal) . " dust", bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
+        }
+    } else if (wins > 0 && rph > 0) {
+        chips.Push({text: "Rate: " . Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+    }
+    Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
+}
+
+UpdateFarmLiveRow(tag, battleTitle, skelName, detailText, tagColor := 0x6CC644) {
+    global g_mbLVHwnd, g_FarmRowColors
+    Gui, MainB:Default
+    if (LV_GetCount() = 0)
+        LV_Add("", tag, "FARM", "Expert", battleTitle, skelName, detailText)
+    else
+        LV_Modify(1, "", tag, "FARM", "Expert", battleTitle, skelName, detailText)
+    skelCol := RegExMatch(skelName, "^(Grass|Fire|Water|Lightning|Psychic|Fighting|Darkness|Metal) \(") ? 0x80DE4A : 0xC5D4F7
+    g_FarmRowColors[1] := {0: tagColor, 1: 0x9CDCFE, 2: 0x7BC0E5, 3: 0xE8E8E8, 4: skelCol, 5: 0xDCE2EC}
+    Ui_SetListViewCellColors(g_mbLVHwnd, g_FarmRowColors)
+    Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
+}
+
+UpdateFarmDustRow(farmCfg, wins, rph, targetWins := 0) {
+    global g_mbLVHwnd, g_FarmRowColors
+    if (!IsObject(farmCfg))
+        return
+    Gui, MainB:Default
+    if (LV_GetCount() = 0)
+        LV_Add("", "-", "FARM", "Expert", farmCfg.title, farmCfg.skelName, "Initializing...")
+    campOn := farmCfg.campaignActive
+    if (!campOn) {
+        evCol := "n/a"
+        detail := "Campaign inactive (no promo drop)"
+    } else {
+        f := CalcPromoDustForecast(wins, rph, farmCfg.dropPct, targetWins)
+        evCol := Format("{:.1f}", f.evPerPack) . "/p"
+        if (wins <= 0)
+            detail := "12.66% ex(720) + 15.82% 3D(240) + 71.52% 1D(20)"
+        else if (targetWins > 0)
+            detail := "Now: ~" . FormatDustCompact(f.earned) . " / ~" . FormatDustCompact(f.targetTotal) . " | 1h: ~" . FormatDustCompact(f.proj1h) . " | ex: ~" . Format("{:.1f}", f.expEx)
+        else
+            detail := "1h: ~" . FormatDustCompact(f.proj1h) . " | 4h: ~" . FormatDustCompact(f.proj4h) . " | 8h: ~" . FormatDustCompact(f.proj8h) . " | ex: ~" . Format("{:.1f}", f.expEx)
+    }
+    if (LV_GetCount() < 2)
+        LV_Add("", "DUST", "EV", evCol, "Promo Drop Forecast", "Shinedust EV", detail)
+    else
+        LV_Modify(2, "", "DUST", "EV", evCol, "Promo Drop Forecast", "Shinedust EV", detail)
+    g_FarmRowColors[2] := {0: 0xE5C07B, 1: 0xE0B8FF, 2: 0xE5C07B, 3: 0xE8E8E8, 4: 0xE5C07B, 5: 0xB8C4D0}
+    Ui_SetListViewCellColors(g_mbLVHwnd, g_FarmRowColors)
+    Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
+}
+
+AppendFarmEventRow(tag, battleTitle, skelName, detailText, tagColor := 0xE5C07B) {
+    global g_mbLVHwnd, g_FarmRowColors
+    Gui, MainB:Default
+    if (LV_GetCount() >= 52)
+        LV_Delete(3)
+    rowIdx := LV_Add("", tag, "EVT", "Expert", battleTitle, skelName, detailText)
+    g_FarmRowColors[rowIdx] := {0: tagColor, 1: 0x9AA0A6, 2: 0x7BC0E5, 3: 0xE8E8E8, 4: 0x9AA0A6, 5: tagColor}
+    Ui_SetListViewCellColors(g_mbLVHwnd, g_FarmRowColors)
+    Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
+}
+
+OnInfiniteChanged:
+    Gui, MainB:Submit, NoHide
+    g_FarmInfinite := (uiChkInfinite ? true : false)
+    if (g_FarmInfinite)
+        GuiControl, MainB:Disable, uiFarmTargetEdit
+    else if (!g_Running)
+        GuiControl, MainB:Enable, uiFarmTargetEdit
+    if (g_RunMode = "farm") {
+        UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, GetFarmTargetWins(), g_FarmAvgSec, g_FarmRph)
+        UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, GetFarmTargetWins())
+        MB_RefreshFarmHudMetrics()
+    }
+return
+
+OnModeChanged:
+    Gui, MainB:Submit, NoHide
+    newMode := InStr(uiModeDDL, "Farm") ? "farm" : "plan"
+    if (newMode != g_RunMode) {
+        g_RunMode := newMode
+        InvalidatePlan()
+        SyncModeUiState()
+        curDelay := Trim(uiDelayEdit)
+        if (g_RunMode = "farm" && curDelay = "5")
+            GuiControl, MainB:, uiDelayEdit, 1
+        else if (g_RunMode = "plan" && curDelay = "1")
+            GuiControl, MainB:, uiDelayEdit, 5
+        SetStatus((g_RunMode = "farm")
+            ? "Mode: Farm Expert Random (Promo Drop). Click ""Refresh Target""."
+            : "Mode: BattleTry Plan. Click ""Refresh & Plan"".", "9AA0A6")
+        SetStateBadge("READY", "9AA0A6")
+    }
+return
+
 OnInstChanged:
     Gui, MainB:Submit, NoHide
     if (uiInstDDL != g_TargetInstance) {
         g_TargetInstance := uiInstDDL
-        InvalidatePlan("Target instance changed. Click ""Refresh & Plan"" to reload.")
+        g_LastPushedHex := ""
+        g_FarmCachedTapY := 0
+        if (!g_Running)
+            MB_HideOverlay()
+        InvalidatePlan((g_RunMode = "farm")
+            ? "Target instance changed. Click ""Refresh Target"" to reload."
+            : "Target instance changed. Click ""Refresh & Plan"" to reload.")
         SetStatus("Target changed to " . g_TargetInstance . ". Refreshing required.", "9AA0A6")
         SetStateBadge("READY", "9AA0A6")
     }
 return
 
+OnSpeed3xChanged:
+    Gui, MainB:Submit, NoHide
+    g_EnableSpeed3x := (uiChkSpeed3x ? true : false)
+    SaveToolPrefs()
+    MB_SyncHudButtons()
+    if (g_RunMode = "farm") {
+        UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, GetFarmTargetWins(), g_FarmAvgSec, g_FarmRph)
+        MB_RefreshFarmHudMetrics()
+    }
+    SetStatus(g_EnableSpeed3x ? "3x speed enabled (Ctrl+3)." : "3x speed disabled (1x).", "9AA0A6")
+return
+
 OnFilterChanged:
     Gui, MainB:Submit, NoHide
-    if (g_HasPlan && g_PlanFingerprint != CurrentPlanFingerprint()) {
-        InvalidatePlan("Options changed. Click ""Refresh & Plan"" to rebuild the plan.")
+    if ((g_HasPlan || IsObject(g_FarmConfig)) && g_PlanFingerprint != CurrentPlanFingerprint()) {
+        InvalidatePlan((g_RunMode = "farm")
+            ? "Options changed. Click ""Refresh Target"" to re-evaluate the best skeleton."
+            : "Options changed. Click ""Refresh & Plan"" to rebuild the plan.")
         SetStatus("Options changed. Refreshing required.", "9AA0A6")
         SetStateBadge("READY", "9AA0A6")
     }
@@ -646,13 +1432,22 @@ AdbEnsureRootAndHelper(serial) {
     if (uid != "0") {
         SetStatus("Requesting ADB root on " . serial . "...", "7AA2F7")
         ExecCapture("""" . g_AdbExe . """ -s " . serial . " root")
-        Sleep, 1500
-        ExecCapture("""" . g_AdbExe . """ connect " . serial)
-        chk2 := AdbShell(serial, "id -u; stat -c '%s' /data/ptcgp/main-battle-helper 2>/dev/null || echo 0")
-        lines2 := StrSplit(Trim(StrReplace(chk2.stdout, "`r"), "`n "), "`n")
-        uid := (lines2.Length() >= 1) ? Trim(lines2[1]) : ""
-        remoteSz := (lines2.Length() >= 2) ? Trim(lines2[2]) : "0"
-        if (chk2.exitCode != 0 || uid != "0") {
+        chk2 := {exitCode: -1, stdout: "", stderr: ""}
+        Loop, 6 {
+            Sleep, 1000
+            ExecCapture("""" . g_AdbExe . """ connect " . serial)
+            chk2 := AdbShell(serial, "id -u; stat -c '%s' /data/ptcgp/main-battle-helper 2>/dev/null || echo 0")
+            lines2 := StrSplit(Trim(StrReplace(chk2.stdout, "`r"), "`n "), "`n")
+            uid := (lines2.Length() >= 1) ? Trim(lines2[1]) : ""
+            remoteSz := (lines2.Length() >= 2) ? Trim(lines2[2]) : "0"
+            if (chk2.exitCode = 0 && uid = "0")
+                break
+        }
+        if (chk2.exitCode != 0) {
+            SetStatus("ADB offline after root on " . serial . " (retry in a moment).", "E06C75")
+            return false
+        }
+        if (uid != "0") {
             SetStatus("ADB root required on " . serial . " (enable Root in MuMu settings).", "E06C75")
             return false
         }
@@ -794,6 +1589,310 @@ GetTitleCandidates(battleId, fallbackTitle) {
     return out
 }
 
+EnsureCatalogAndStatus(ByRef catPath, ByRef metaPath, ByRef statusPath, useCachedStatus := false) {
+    global g_DataDir, g_RunsDir, g_TargetInstance, g_TargetSerial, g_ClientLocale
+    g_TargetSerial := ResolveInstanceSerial(g_TargetInstance, true)
+    if (g_TargetSerial = "") {
+        SetStatus("Could not find running MuMu instance '" . g_TargetInstance . "'. Is it started?", "E06C75")
+        return false
+    }
+    if (!AdbEnsureRootAndHelper(g_TargetSerial))
+        return false
+
+    g_ClientLocale := DetectClientLocale(g_TargetSerial)
+    FileCreateDir, %g_DataDir%
+    FileCreateDir, %g_RunsDir%
+    safeInst := SanitizeFilename(g_TargetInstance)
+    catPath := g_DataDir . "\battles_full.json"
+    metaPath := g_DataDir . "\card_meta.json"
+    statusPath := g_DataDir . "\status_" . safeInst . ".json"
+
+    if (!CatalogMatchesDevice(g_TargetSerial, catPath, metaPath)) {
+        SetStatus("Exporting battle catalog & card metadata from " . g_TargetInstance . "...", "7AA2F7")
+        r1 := AdbShell(g_TargetSerial, "/data/ptcgp/main-battle-helper battle-catalog --out /data/ptcgp/battles_full.json --card-meta /data/ptcgp/card_meta.json")
+        if (r1.exitCode != 0) {
+            SetStatus("battle-catalog failed: " . r1.stderr . " " . r1.stdout, "E06C75")
+            return false
+        }
+        p1 := AdbPullFile(g_TargetSerial, "/data/ptcgp/battles_full.json", catPath)
+        if (p1.exitCode != 0) {
+            SetStatus("Failed to pull battles_full.json: " . p1.stderr, "E06C75")
+            return false
+        }
+        p2 := AdbPullFile(g_TargetSerial, "/data/ptcgp/card_meta.json", metaPath)
+        if (p2.exitCode != 0) {
+            SetStatus("Failed to pull card_meta.json: " . p2.stderr, "E06C75")
+            return false
+        }
+    }
+    LoadCatalogUiAndTitles(catPath)
+
+    if (useCachedStatus && FileExist(statusPath)) {
+        FileGetSize, stSz, %statusPath%
+        if ((stSz + 0) > 500)
+            return true
+    }
+
+    SetStatus("Scanning live RAM on " . g_TargetInstance . " (~15s)...", "7AA2F7")
+    r2 := AdbShell(g_TargetSerial, "/data/ptcgp/main-battle-helper battle-status --out /data/ptcgp/main_status.json")
+    if (r2.exitCode != 0) {
+        SetStatus("battle-status failed: " . r2.stderr . " " . r2.stdout, "E06C75")
+        return false
+    }
+    p3 := AdbPullFile(g_TargetSerial, "/data/ptcgp/main_status.json", statusPath)
+    if (p3.exitCode != 0) {
+        SetStatus("Failed to pull main_status.json: " . p3.stderr, "E06C75")
+        return false
+    }
+    return true
+}
+
+ResolveExpertRandomFarmConfig(catPath, statusPath, onlyOwned) {
+    global g_SkelDir, g_OwnedJson
+    if (!FileExist(catPath) || !FileExist(statusPath))
+        return ""
+    pid := DllCall("GetCurrentProcessId")
+    psFile := A_Temp . "\mb_farm_resolve_" . pid . ".ps1"
+    SafeFileDelete(psFile)
+    catEsc := StrReplace(catPath, "'", "''")
+    stEsc := StrReplace(statusPath, "'", "''")
+    skEsc := StrReplace(g_SkelDir, "'", "''")
+    ownEsc := (g_OwnedJson != "" && FileExist(g_OwnedJson)) ? StrReplace(g_OwnedJson, "'", "''") : ""
+    onlyFlag := onlyOwned ? "$true" : "$false"
+
+    ps := "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`n"
+        . "$catPath = '" . catEsc . "'`n"
+        . "$statusPath = '" . stEsc . "'`n"
+        . "$skelDir = '" . skEsc . "'`n"
+        . "$ownedFallback = '" . ownEsc . "'`n"
+        . "$onlyOwned = " . onlyFlag . "`n"
+        . "$nowUtc = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')`n"
+        . "$cat = Get-Content -Raw -Encoding UTF8 $catPath | ConvertFrom-Json`n"
+        . "$cands = @()`n"
+        . "if ($cat.randomGroups) {`n"
+        . "  foreach ($g in $cat.randomGroups) {`n"
+        . "    if (-not $g.battles) { continue }`n"
+        . "    $camp = $g.campaign`n"
+        . "    $campActive = ($camp -and $camp.openAt -and $camp.closeAt -and ($nowUtc -ge [string]$camp.openAt) -and ($nowUtc -lt [string]$camp.closeAt))`n"
+        . "    $grpActive = ($g.openAt -and $g.closeAt -and ($nowUtc -ge [string]$g.openAt) -and ($nowUtc -lt [string]$g.closeAt))`n"
+        . "    foreach ($b in $g.battles) {`n"
+        . "      if ([int]$b.difficulty -ne 4) { continue }`n"
+        . "      $dr = $null; $bestPm = -1`n"
+        . "      if ($b.dropRewards) { foreach ($d in $b.dropRewards) { if ([int]$d.probabilityPerMil -gt $bestPm) { $bestPm = [int]$d.probabilityPerMil; $dr = $d } } }`n"
+        . "      $title = if ($b.titles -and $b.titles.en_US) { [string]$b.titles.en_US } elseif ($b.difficultyLabel) { 'Random Battle (' + $b.difficultyLabel + ')' } else { [string]$b.battleId }`n"
+        . "      $cands += [pscustomobject]@{`n"
+        . "        battleId = [string]$b.battleId`n"
+        . "        groupId = [string]$g.groupId`n"
+        . "        title = $title`n"
+        . "        campId = if ($camp -and $camp.campaignId) { [string]$camp.campaignId } else { '' }`n"
+        . "        campOpen = if ($camp -and $camp.openAt) { [string]$camp.openAt } else { '' }`n"
+        . "        campClose = if ($camp -and $camp.closeAt) { [string]$camp.closeAt } else { '' }`n"
+        . "        campActive = [bool]$campActive`n"
+        . "        grpActive = [bool]$grpActive`n"
+        . "        grpClose = if ($g.closeAt) { [string]$g.closeAt } else { '' }`n"
+        . "        dropItem = if ($dr -and $dr.itemId) { [string]$dr.itemId } else { '' }`n"
+        . "        dropAmt = if ($dr -and $dr.amount) { [int]$dr.amount } else { 0 }`n"
+        . "        dropPm = if ($bestPm -gt 0) { $bestPm } else { 0 }`n"
+        . "        dropLabel = if ($dr -and $dr.label) { [string]$dr.label } else { '' }`n"
+        . "      }`n"
+        . "    }`n"
+        . "  }`n"
+        . "}`n"
+        . "$selBattle = $cands | Sort-Object @{Expression={$_.campActive};Descending=$true}, @{Expression={$_.grpActive};Descending=$true}, @{Expression={$_.dropPm};Descending=$true}, @{Expression={$_.grpClose};Descending=$true} | Select-Object -First 1`n"
+        . "$st = Get-Content -Raw -Encoding UTF8 $statusPath | ConvertFrom-Json`n"
+        . "$owned = @{}`n"
+        . "if ($st.ownedCards) { foreach ($p in $st.ownedCards.PSObject.Properties) { $owned[$p.Name] = [int]$p.Value } }`n"
+        . "if ($owned.Count -eq 0 -and $ownedFallback -and (Test-Path -LiteralPath $ownedFallback)) {`n"
+        . "  $fb = Get-Content -Raw -Encoding UTF8 $ownedFallback | ConvertFrom-Json`n"
+        . "  if ($fb.ownedCards) { foreach ($p in $fb.ownedCards.PSObject.Properties) { $owned[$p.Name] = [int]$p.Value } }`n"
+        . "  elseif ($fb -is [System.Collections.IDictionary]) { foreach ($k in $fb.Keys) { $owned[$k] = [int]$fb[$k] } }`n"
+        . "  else { foreach ($p in $fb.PSObject.Properties) { if ($p.Value -is [int] -or $p.Value -is [long]) { $owned[$p.Name] = [int]$p.Value } } }`n"
+        . "}`n"
+        . "$skels = @()`n"
+        . "Get-ChildItem -LiteralPath $skelDir -Filter '*.json' -File | ForEach-Object {`n"
+        . "  $sk = Get-Content -Raw -Encoding UTF8 $_.FullName | ConvertFrom-Json`n"
+        . "  if (-not $sk.hexFile) { return }`n"
+        . "  $hf = [string]$sk.hexFile`n"
+        . "  $hp = if ([System.IO.Path]::IsPathRooted($hf)) { $hf } else { Join-Path $skelDir $hf }`n"
+        . "  if (-not (Test-Path -LiteralPath $hp)) { return }`n"
+        . "  $need = @{}`n"
+        . "  if ($sk.p1Cards) { foreach ($cid in $sk.p1Cards) { $c = [string]$cid; $need[$c] = if ($need.ContainsKey($c)) { $need[$c] + 1 } else { 1 } } }`n"
+        . "  $miss = 0`n"
+        . "  foreach ($k in $need.Keys) { $have = if ($owned.ContainsKey($k)) { $owned[$k] } else { 0 }; if ($have -lt $need[$k]) { $miss += ($need[$k] - $have) } }`n"
+        . "  $skels += [pscustomobject]@{`n"
+        . "    name = if ($sk.name) { [string]$sk.name } else { $_.BaseName }`n"
+        . "    hexPath = $hp`n"
+        . "    actionCount = if ($null -ne $sk.actionCount) { [int]$sk.actionCount } else { 9999 }`n"
+        . "    priority = if ($null -ne $sk.priority) { [int]$sk.priority } else { 0 }`n"
+        . "    missing = $miss`n"
+        . "  }`n"
+        . "}`n"
+        . "$selSkel = $null`n"
+        . "if ($skels.Count -gt 0) {`n"
+        . "  if ($onlyOwned) {`n"
+        . "    $okSkels = @($skels | Where-Object { $_.missing -eq 0 })`n"
+        . "    if ($okSkels.Count -gt 0) {`n"
+        . "      $selSkel = $okSkels | Sort-Object @{Expression={$_.priority};Descending=$true}, @{Expression={$_.actionCount};Descending=$false}, @{Expression={$_.name};Descending=$false} | Select-Object -First 1`n"
+        . "    } else {`n"
+        . "      $selSkel = $skels | Sort-Object @{Expression={$_.missing};Descending=$false}, @{Expression={$_.priority};Descending=$true}, @{Expression={$_.actionCount};Descending=$false} | Select-Object -First 1`n"
+        . "    }`n"
+        . "  } else {`n"
+        . "    $selSkel = $skels | Sort-Object @{Expression={$_.actionCount};Descending=$false}, @{Expression={$_.priority};Descending=$true}, @{Expression={$_.name};Descending=$false} | Select-Object -First 1`n"
+        . "  }`n"
+        . "}`n"
+        . "if ($selBattle) {`n"
+        . "  Write-Output ('BATTLE_ID=' + $selBattle.battleId)`n"
+        . "  Write-Output ('GROUP_ID=' + $selBattle.groupId)`n"
+        . "  Write-Output ('TITLE=' + ($selBattle.title -replace '[\r\n]',' '))`n"
+        . "  Write-Output ('CAMPAIGN_ID=' + $selBattle.campId)`n"
+        . "  Write-Output ('CAMPAIGN_OPEN=' + $selBattle.campOpen)`n"
+        . "  Write-Output ('CAMPAIGN_CLOSE=' + $selBattle.campClose)`n"
+        . "  Write-Output ('CAMPAIGN_ACTIVE=' + ($(if ($selBattle.campActive) { '1' } else { '0' })))`n"
+        . "  Write-Output ('DROP_ITEM=' + $selBattle.dropItem)`n"
+        . "  Write-Output ('DROP_AMT=' + $selBattle.dropAmt)`n"
+        . "  Write-Output ('DROP_PCT=' + [Math]::Round($selBattle.dropPm / 10.0, 1))`n"
+        . "  Write-Output ('DROP_LABEL=' + ($selBattle.dropLabel -replace '[\r\n]',' '))`n"
+        . "}`n"
+        . "if ($selSkel) {`n"
+        . "  Write-Output ('SKEL_NAME=' + ($selSkel.name -replace '[\r\n]',' '))`n"
+        . "  Write-Output ('SKEL_HEX=' + $selSkel.hexPath)`n"
+        . "  Write-Output ('SKEL_ACTIONS=' + $selSkel.actionCount)`n"
+        . "  Write-Output ('SKEL_PRIO=' + $selSkel.priority)`n"
+        . "  Write-Output ('SKEL_MISSING=' + $selSkel.missing)`n"
+        . "}`n"
+        . "Write-Output ('OWNED_COUNT=' + $owned.Count)`n"
+
+    FileAppend, %ps%, %psFile%, UTF-8
+    res := ExecCapture("powershell -NoProfile -ExecutionPolicy Bypass -File """ . psFile . """")
+    SafeFileDelete(psFile)
+    if (res.exitCode != 0)
+        return ""
+
+    cfg := {battleId: "", groupId: "", title: "", diff: "Expert"
+        , campaignId: "", campaignOpen: "", campaignClose: "", campaignActive: false
+        , dropItem: "", dropAmt: 0, dropPct: 0, dropLabel: ""
+        , skelName: "", skelHex: "", skelActions: 0, skelPrio: 0, skelMissing: 0
+        , ownedCount: 0}
+    Loop, Parse, % res.stdout, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (line = "")
+            continue
+        eq := InStr(line, "=")
+        if (eq <= 1)
+            continue
+        k := SubStr(line, 1, eq - 1)
+        v := SubStr(line, eq + 1)
+        if (k = "BATTLE_ID")
+            cfg.battleId := v
+        else if (k = "GROUP_ID")
+            cfg.groupId := v
+        else if (k = "TITLE")
+            cfg.title := v
+        else if (k = "CAMPAIGN_ID")
+            cfg.campaignId := v
+        else if (k = "CAMPAIGN_OPEN")
+            cfg.campaignOpen := v
+        else if (k = "CAMPAIGN_CLOSE")
+            cfg.campaignClose := v
+        else if (k = "CAMPAIGN_ACTIVE")
+            cfg.campaignActive := (v = "1")
+        else if (k = "DROP_ITEM")
+            cfg.dropItem := v
+        else if (k = "DROP_AMT")
+            cfg.dropAmt := v + 0
+        else if (k = "DROP_PCT")
+            cfg.dropPct := v + 0
+        else if (k = "DROP_LABEL")
+            cfg.dropLabel := v
+        else if (k = "SKEL_NAME")
+            cfg.skelName := v
+        else if (k = "SKEL_HEX")
+            cfg.skelHex := v
+        else if (k = "SKEL_ACTIONS")
+            cfg.skelActions := v + 0
+        else if (k = "SKEL_PRIO")
+            cfg.skelPrio := v + 0
+        else if (k = "SKEL_MISSING")
+            cfg.skelMissing := v + 0
+        else if (k = "OWNED_COUNT")
+            cfg.ownedCount := v + 0
+    }
+    return (cfg.battleId != "") ? cfg : ""
+}
+
+RefreshFarmTarget(useCachedStatus := false) {
+    global g_TargetInstance, g_PlanFingerprint, g_FarmConfig, g_FarmRowColors
+    global uiInstDDL, uiChkOwned
+
+    GuiControl, MainB:Disable, uiBtnRefresh
+    GuiControl, MainB:Disable, uiBtnStart
+    GuiControl, MainB:Disable, uiBtnCapture
+    try {
+        Gui, MainB:Submit, NoHide
+        g_TargetInstance := uiInstDDL
+        catPath := "", metaPath := "", statusPath := ""
+        if (!EnsureCatalogAndStatus(catPath, metaPath, statusPath, useCachedStatus))
+            return false
+
+        srcTag := (useCachedStatus && FileExist(statusPath)) ? "cached status" : "live RAM"
+        SetStatus("Resolving active Expert Random promo drop (" . srcTag . ")...", "7AA2F7")
+        cfg := ResolveExpertRandomFarmConfig(catPath, statusPath, uiChkOwned ? true : false)
+        if (!IsObject(cfg)) {
+            SetStatus("No Expert Random Battle found in battles_full.json.", "E06C75")
+            return false
+        }
+        g_FarmConfig := cfg
+        g_PlanFingerprint := CurrentPlanFingerprint()
+        g_FarmRowColors := {}
+        Gui, MainB:Default
+        LV_Delete()
+
+        targetWins := GetFarmTargetWins()
+        UpdateFarmSummaryChips(cfg, 0, targetWins, 0, 0)
+
+        campText := cfg.campaignActive
+            ? (cfg.dropPct . "% promo drop (" . cfg.dropItem . ") until " . FormatUtcCompact(cfg.campaignClose))
+            : ("Campaign inactive" . (cfg.campaignClose != "" ? (" (ended " . FormatUtcCompact(cfg.campaignClose) . ")") : ""))
+        if (cfg.skelName = "") {
+            UpdateFarmLiveRow("WARN", cfg.title, "(none)", "No valid skeleton found", 0xE06C75)
+            GuiControl, MainB:+cE06C75, uiHintText
+            GuiControl, MainB:, uiHintText, No valid skeleton available in skeletons/. Capture one first.
+            SetStatus("No valid skeleton found for " . cfg.title, "E06C75")
+            SetStateBadge("ERROR", "E06C75")
+            return false
+        }
+        if (uiChkOwned && cfg.skelMissing > 0) {
+            UpdateFarmLiveRow("WARN", cfg.title, cfg.skelName, "Missing " . cfg.skelMissing . " card(s)", 0xE06C75)
+            GuiControl, MainB:+cE06C75, uiHintText
+            GuiControl, MainB:, uiHintText, % "No 100%-owned skeleton found (closest missing " . cfg.skelMissing . "). Capture one or uncheck 'Only cards owned by Main'."
+            SetStatus("Missing " . cfg.skelMissing . " card(s) for " . cfg.skelName . ".", "E06C75")
+            SetStateBadge("ERROR", "E06C75")
+            return false
+        }
+
+        tagStr := cfg.campaignActive ? "READY" : "WARN"
+        tagCol := cfg.campaignActive ? 0x6CC644 : 0xE5C07B
+        detail := cfg.skelActions . " actions | " . (cfg.campaignActive ? (cfg.dropPct . "% promo") : "campaign off")
+        UpdateFarmLiveRow(tagStr, cfg.title, cfg.skelName, detail, tagCol)
+        UpdateFarmDustRow(cfg, 0, 0, targetWins)
+
+        hintColor := cfg.campaignActive ? "6CC644" : "E5C07B"
+        GuiControl, MainB:+c%hintColor%, uiHintText
+        GuiControl, MainB:, uiHintText, % cfg.title . " [" . cfg.skelName . ", " . cfg.skelActions . " actions] | " . campText
+        SetStatus("Farm ready (" . srcTag . "): " . cfg.battleId . " | " . cfg.skelName . " | " . campText, cfg.campaignActive ? "6CC644" : "E5C07B")
+        SetStateBadge(cfg.campaignActive ? "READY" : "INACTIVE", cfg.campaignActive ? "6CC644" : "E5C07B")
+        return true
+    } catch e {
+        SetStatus("Unexpected error: " . (IsObject(e) ? e.Message : e), "E06C75")
+        return false
+    } finally {
+        GuiControl, MainB:Enable, uiBtnRefresh
+        GuiControl, MainB:Enable, uiBtnStart
+        GuiControl, MainB:Enable, uiBtnCapture
+    }
+}
+
 RefreshAndPlan() {
     global g_AdbExe, g_PlannerExe, g_DataDir, g_SkelDir, g_RunsDir, g_OwnedJson
     global g_TargetInstance, g_TargetSerial, g_ClientLocale, g_PlanFingerprint
@@ -809,53 +1908,10 @@ RefreshAndPlan() {
             SetStatus("Missing planner binary: " . g_PlannerExe, "E06C75")
             return false
         }
-        g_TargetSerial := ResolveInstanceSerial(g_TargetInstance, true)
-        if (g_TargetSerial = "") {
-            SetStatus("Could not find running MuMu instance '" . g_TargetInstance . "'. Is it started?", "E06C75")
+        catPath := "", metaPath := "", statusPath := ""
+        if (!EnsureCatalogAndStatus(catPath, metaPath, statusPath))
             return false
-        }
-        if (!AdbEnsureRootAndHelper(g_TargetSerial))
-            return false
-
-        g_ClientLocale := DetectClientLocale(g_TargetSerial)
-        FileCreateDir, %g_DataDir%
-        FileCreateDir, %g_RunsDir%
         safeInst := SanitizeFilename(g_TargetInstance)
-        catPath := g_DataDir . "\battles_full.json"
-        metaPath := g_DataDir . "\card_meta.json"
-        statusPath := g_DataDir . "\status_" . safeInst . ".json"
-
-        if (!CatalogMatchesDevice(g_TargetSerial, catPath, metaPath)) {
-            SetStatus("Exporting battle catalog & card metadata from " . g_TargetInstance . "...", "7AA2F7")
-            r1 := AdbShell(g_TargetSerial, "/data/ptcgp/main-battle-helper battle-catalog --out /data/ptcgp/battles_full.json --card-meta /data/ptcgp/card_meta.json")
-            if (r1.exitCode != 0) {
-                SetStatus("battle-catalog failed: " . r1.stderr . " " . r1.stdout, "E06C75")
-                return false
-            }
-            p1 := AdbPullFile(g_TargetSerial, "/data/ptcgp/battles_full.json", catPath)
-            if (p1.exitCode != 0) {
-                SetStatus("Failed to pull battles_full.json: " . p1.stderr, "E06C75")
-                return false
-            }
-            p2 := AdbPullFile(g_TargetSerial, "/data/ptcgp/card_meta.json", metaPath)
-            if (p2.exitCode != 0) {
-                SetStatus("Failed to pull card_meta.json: " . p2.stderr, "E06C75")
-                return false
-            }
-        }
-        LoadCatalogUiAndTitles(catPath)
-
-        SetStatus("Reading live BattleTry status from RAM on " . g_TargetInstance . "...", "7AA2F7")
-        r2 := AdbShell(g_TargetSerial, "/data/ptcgp/main-battle-helper battle-status --out /data/ptcgp/main_status.json")
-        if (r2.exitCode != 0) {
-            SetStatus("battle-status failed: " . r2.stderr . " " . r2.stdout, "E06C75")
-            return false
-        }
-        p3 := AdbPullFile(g_TargetSerial, "/data/ptcgp/main_status.json", statusPath)
-        if (p3.exitCode != 0) {
-            SetStatus("Failed to pull main_status.json: " . p3.stderr, "E06C75")
-            return false
-        }
 
         cats := GetSelectedCategories()
         if (cats = "") {
@@ -982,6 +2038,90 @@ PopulatePlanList(planPath) {
 ;===============================================================================
 ; Screen capture, GDI+ pixel detectors & RapidOCR (540x960 portrait space)
 ;===============================================================================
+
+GrabFastWindowBmp(instName) {
+    rHwnd := MB_GetMuMuRenderHwnd(instName)
+    if (!rHwnd)
+        return 0
+    VarSetCapacity(rect, 16, 0)
+    if (!DllCall("GetClientRect", "Ptr", rHwnd, "Ptr", &rect))
+        return 0
+    w := NumGet(rect, 8, "Int")
+    h := NumGet(rect, 12, "Int")
+    if (w < 100 || h < 150)
+        return 0
+
+    hdc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    if (!hdc)
+        return 0
+    VarSetCapacity(bi, 40, 0)
+    NumPut(40, bi, 0, "UInt")
+    NumPut(w, bi, 4, "Int")
+    NumPut(-h, bi, 8, "Int")
+    NumPut(1, bi, 12, "UShort")
+    NumPut(32, bi, 14, "UShort")
+    NumPut(0, bi, 16, "UInt")
+    hbm := DllCall("CreateDIBSection", "Ptr", hdc, "Ptr", &bi, "UInt", 0, "Ptr*", pBits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+    if (!hbm) {
+        DllCall("DeleteDC", "Ptr", hdc)
+        return 0
+    }
+    obm := DllCall("SelectObject", "Ptr", hdc, "Ptr", hbm, "Ptr")
+    okPw := DllCall("PrintWindow", "Ptr", rHwnd, "Ptr", hdc, "UInt", 3) ; PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    pRaw := 0
+    if (okPw)
+        pRaw := Gdip_CreateBitmapFromHBITMAP(hbm)
+    DllCall("SelectObject", "Ptr", hdc, "Ptr", obm)
+    DllCall("DeleteObject", "Ptr", hbm)
+    DllCall("DeleteDC", "Ptr", hdc)
+    if (!pRaw)
+        return 0
+
+    ; Sanity check: if 5 spread samples are pure black, fall back to ADB screencap
+    anyLit := false
+    pts := [[w // 4, h // 4], [w // 2, h // 2], [(w * 3) // 4, (h * 3) // 4], [w // 2, h // 6], [w // 2, (h * 5) // 6]]
+    for _, pt in pts {
+        argb := Gdip_GetPixel(pRaw, pt[1], pt[2])
+        if (((argb >> 16) & 0xFF) > 4 || ((argb >> 8) & 0xFF) > 4 || (argb & 0xFF) > 4) {
+            anyLit := true
+            break
+        }
+    }
+    if (!anyLit) {
+        Gdip_DisposeImage(pRaw)
+        return 0
+    }
+
+    if (w = 540 && h = 960)
+        return pRaw
+    pScaled := Gdip_CreateBitmap(540, 960)
+    if (!pScaled) {
+        Gdip_DisposeImage(pRaw)
+        return 0
+    }
+    pGfx := Gdip_GraphicsFromImage(pScaled)
+    if (!pGfx) {
+        Gdip_DisposeImage(pScaled)
+        Gdip_DisposeImage(pRaw)
+        return 0
+    }
+    Gdip_SetInterpolationMode(pGfx, 5) ; Bilinear
+    Gdip_DrawImage(pGfx, pRaw, 0, 0, 540, 960)
+    Gdip_DeleteGraphics(pGfx)
+    Gdip_DisposeImage(pRaw)
+    return pScaled
+}
+
+GrabFrameBmp(serial) {
+    global g_TargetInstance, g_DataDir
+    pFast := GrabFastWindowBmp(g_TargetInstance)
+    if (pFast)
+        return pFast
+    shot := g_DataDir . "\_screen.png"
+    if (GrabDeviceShot(serial, shot))
+        return LoadShotBmp(shot)
+    return 0
+}
 
 GrabDeviceShot(serial, outPath) {
     global g_AdbExe
@@ -1426,11 +2566,12 @@ IsErrorOrDefeatPopup(shotPath) {
 }
 
 DiffKeywords(diff) {
-    global g_UiDiffLabels
+    global g_UiDiffLabels, g_ClientLocale
     n := SB_NormOcrText(diff)
     tier := ""
     out := []
     seen := {}
+    allowItPro := (g_ClientLocale = "" || g_ClientLocale = "it_IT")
     addKw := Func("AddNormKw").Bind(out, seen)
 
     if (n = "beginner" || n = "principiante" || n = "anfanger" || n = "facile" || n = "facil" || n = "iniciante" || n = "1") {
@@ -1450,20 +2591,38 @@ DiffKeywords(diff) {
             addKw.Call(v)
     } else if (n = "expert" || n = "pro" || n = "meister" || n = "avanzada" || n = "4") {
         tier := "4"
-        for _, v in ["expert", "pro", "meister", "avanzada"
+        for _, v in ["expert", "meister", "avanzada"
             , Chr(0x30A8) . Chr(0x30AD) . Chr(0x30B9) . Chr(0x30D1) . Chr(0x30FC) . Chr(0x30C8)
             , Chr(0xC5D1) . Chr(0xC2A4) . Chr(0xD37C) . Chr(0xD2B8)
             , Chr(0x7CBE) . Chr(0x82F1)]
             addKw.Call(v)
+        if (allowItPro)
+            addKw.Call("pro")
     } else if (n != "") {
         addKw.Call(n)
     }
 
     if (tier != "" && g_UiDiffLabels.HasKey(tier)) {
-        for _, lbl in g_UiDiffLabels[tier]
+        for _, lbl in g_UiDiffLabels[tier] {
+            if (!allowItPro && SB_NormOcrText(lbl) = "pro")
+                continue
             addKw.Call(lbl)
+        }
     }
     return out
+}
+
+DiffTierForLabel(diff) {
+    n := SB_NormOcrText(diff)
+    if (n = "beginner" || n = "principiante" || n = "anfanger" || n = "facile" || n = "facil" || n = "iniciante" || n = "1")
+        return "1"
+    if (n = "intermediate" || n = "intermedio" || n = "fortgeschritten" || n = "normal" || n = "intermediario" || n = "2")
+        return "2"
+    if (n = "advanced" || n = "avanzato" || n = "profi" || n = "difficile" || n = "dificil" || n = "avancado" || n = "3")
+        return "3"
+    if (n = "expert" || n = "pro" || n = "meister" || n = "avanzada" || n = "4")
+        return "4"
+    return ""
 }
 
 AddNormKw(out, seen, raw) {
@@ -1500,6 +2659,17 @@ HasAnyDifficulty(rawBandText) {
         || TextHasDiffKeyword(rawBandText, "2")
         || TextHasDiffKeyword(rawBandText, "3")
         || TextHasDiffKeyword(rawBandText, "4"))
+}
+
+MatchesOtherDifficulty(rawBandText, diffLabel) {
+    myTier := DiffTierForLabel(diffLabel)
+    if (myTier = "")
+        return false
+    for _, t in ["1", "2", "3", "4"] {
+        if (t != myTier && TextHasDiffKeyword(rawBandText, t))
+            return true
+    }
+    return false
 }
 
 CardTitleMatchesSingle(rawBandText, title) {
@@ -1568,23 +2738,18 @@ WaitPausedOrStop() {
 }
 
 Tap(serial, x, y) {
-    AdbShell(serial, "input tap " . x . " " . y)
+    global g_AdbExe
+    RunWait, "%g_AdbExe%" -s %serial% shell input tap %x% %y%, , Hide UseErrorLevel
 }
 
 ClosePrepToLobby(serial, timeoutMs := 6000) {
-    global g_DataDir
-    shot := g_DataDir . "\_screen.png"
     deadline := A_TickCount + timeoutMs
     nextTap := 0
     while (A_TickCount <= deadline) {
         if (!WaitPausedOrStop())
             return false
-        if (GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
-            if (!pBmp) {
-                Sleep, 150
-                continue
-            }
+        pBmp := GrabFrameBmp(serial)
+        if (pBmp) {
             prep := IsPrepScreenOpen(pBmp)
             lobby := IsCategoryLobby(pBmp)
             Gdip_DisposeImage(pBmp)
@@ -1592,10 +2757,10 @@ ClosePrepToLobby(serial, timeoutMs := 6000) {
                 return true
             if (prep && A_TickCount >= nextTap) {
                 Tap(serial, 270, 912)
-                nextTap := A_TickCount + 1000
+                nextTap := A_TickCount + 900
             }
         }
-        Sleep, 150
+        Sleep, 120
     }
     return false
 }
@@ -1686,12 +2851,8 @@ EnterCategoryLobby(serial, kind) {
     Loop {
         if (!WaitPausedOrStop())
             return false
-        if (GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
-            if (!pBmp) {
-                Sleep, 200
-                continue
-            }
+        pBmp := GrabFrameBmp(serial)
+        if (pBmp) {
             lobby := IsCategoryLobby(pBmp)
             Gdip_DisposeImage(pBmp)
             if (lobby)
@@ -1701,13 +2862,13 @@ EnterCategoryLobby(serial, kind) {
             return false
         if (A_TickCount >= nextTap) {
             Tap(serial, tapX, tapY)
-            nextTap := A_TickCount + 1400
+            nextTap := A_TickCount + 1200
         }
-        Sleep, 200
+        Sleep, 150
     }
 }
 
-FindVisibleBattleCardY(shotPath, titleCandidates, diffLabel, kind, ByRef lastBandsDbg := "") {
+FindVisibleBattleCardY(shotPath, titleCandidates, diffLabel, kind, ByRef lastBandsDbg := "", allowLowEdge := false) {
     lastBandsDbg := ""
     if (!FileExist(shotPath)) {
         lastBandsDbg := "no_shot"
@@ -1727,6 +2888,9 @@ FindVisibleBattleCardY(shotPath, titleCandidates, diffLabel, kind, ByRef lastBan
         tNorm := SB_NormOcrText(tTrim)
         if (StrLen(tNorm) < 2 || tNorm = "exp")
             continue
+        ; Ignore promo reward pill text bridging adjacent Random Battle cards
+        if (InStr(tNorm, "promo") || InStr(tNorm, "rewards") || InStr(tNorm, "added") || InStr(tNorm, "chance"))
+            continue
         filtered.Push(w)
     }
     if (filtered.Length() = 0) {
@@ -1735,13 +2899,61 @@ FindVisibleBattleCardY(shotPath, titleCandidates, diffLabel, kind, ByRef lastBan
     }
 
     SB_SortOcrWordsReadingOrder(filtered)
+    if (kind = "random") {
+        rows := []
+        curRow := {minY: filtered[1].y, maxY: filtered[1].y + filtered[1].h, text: filtered[1].text}
+        Loop, % filtered.Length() {
+            if (A_Index = 1)
+                continue
+            w := filtered[A_Index]
+            if (Abs(w.y - curRow.minY) > 22) {
+                rows.Push(curRow)
+                curRow := {minY: w.y, maxY: w.y + w.h, text: w.text}
+            } else {
+                curRow.text .= " " . w.text
+                if ((w.y + w.h) > curRow.maxY)
+                    curRow.maxY := w.y + w.h
+            }
+        }
+        rows.Push(curRow)
+
+        for idx, row in rows {
+            lastBandsDbg .= (idx > 1 ? " | " : "") . "[" . row.minY . ":" . Trim(row.text) . "]"
+            if (MatchesDifficulty(row.text, diffLabel) && !MatchesOtherDifficulty(row.text, diffLabel)) {
+                cy := Round((row.minY + row.maxY) / 2)
+                if (cy < 395)
+                    continue
+                if (cy > 725) {
+                    if (allowLowEdge && cy <= 810)
+                        return cy + 10
+                    continue
+                }
+                return Max(425, Min(730, cy + 15))
+            }
+        }
+        for _, row in rows {
+            if (CardTitleMatches(row.text, titleCandidates) && !MatchesOtherDifficulty(row.text, diffLabel)) {
+                cy := Round((row.minY + row.maxY) / 2)
+                if (cy < 395)
+                    continue
+                if (cy > 725) {
+                    if (allowLowEdge && cy <= 810)
+                        return cy + 10
+                    continue
+                }
+                return Max(425, Min(730, cy + 15))
+            }
+        }
+        return 0
+    }
+
     bands := []
     curBand := {minY: filtered[1].y, maxY: filtered[1].y + filtered[1].h, lastY: filtered[1].y, text: filtered[1].text}
     Loop, % filtered.Length() {
         if (A_Index = 1)
             continue
         w := filtered[A_Index]
-        if ((w.y - curBand.lastY) > 60) {
+        if ((w.y - curBand.lastY) > 45 || (w.y - curBand.minY) > 75) {
             bands.Push(curBand)
             curBand := {minY: w.y, maxY: w.y + w.h, lastY: w.y, text: w.text}
         } else {
@@ -1756,19 +2968,21 @@ FindVisibleBattleCardY(shotPath, titleCandidates, diffLabel, kind, ByRef lastBan
     for idx, band in bands {
         lastBandsDbg .= (idx > 1 ? " | " : "") . "[" . band.minY . ":" . Trim(band.text) . "]"
         diffMatched := MatchesDifficulty(band.text, diffLabel)
-        if (kind = "random") {
-            if (diffMatched || CardTitleMatches(band.text, titleCandidates))
-                return Max(425, Min(740, Round((band.minY + band.maxY) / 2) + 25))
-            continue
-        }
         if (!CardTitleMatches(band.text, titleCandidates))
+            continue
+        if (MatchesOtherDifficulty(band.text, diffLabel))
             continue
         if (HasAnyDifficulty(band.text) && !diffMatched)
             continue
         cy := Round((band.minY + band.maxY) / 2)
-        if (cy < 405 || cy > 760)
+        if (cy < 395)
             continue
-        return Max(425, Min(740, cy + 25))
+        if (cy > 725) {
+            if (allowLowEdge && cy <= 805)
+                return cy + 10
+            continue
+        }
+        return Max(425, Min(730, cy + 20))
     }
     return 0
 }
@@ -1783,12 +2997,46 @@ PrepTitleMatches(shotPath, titleCandidates) {
     return CardTitleMatches(txt, titleCandidates)
 }
 
-OpenTargetBattle(serial, battleId, title, diffLabel, kind) {
+OpenTargetBattle(serial, battleId, title, diffLabel, kind, ByRef cachedTapY := 0, isFarmMode := false) {
     global g_DataDir
     shot := g_DataDir . "\_screen.png"
     titleCandidates := GetTitleCandidates(battleId, title)
-    if (GrabDeviceShot(serial, shot)) {
-        pBmp := LoadShotBmp(shot)
+
+    if (isFarmMode) {
+        pFast0 := GrabFrameBmp(serial)
+        if (pFast0) {
+            alreadyPrep := IsPrepScreenOpen(pFast0)
+            Gdip_DisposeImage(pFast0)
+            if (alreadyPrep) {
+                if (GrabDeviceShot(serial, shot) && PrepTitleMatches(shot, titleCandidates))
+                    return true
+                ClosePrepToLobby(serial, 6000)
+                cachedTapY := 0
+            }
+        }
+        if (cachedTapY > 0) {
+            cacheDeadline := A_TickCount + 3000
+            nextCacheTap := 0
+            while (A_TickCount <= cacheDeadline) {
+                if (!WaitPausedOrStop())
+                    return false
+                if (A_TickCount >= nextCacheTap) {
+                    Tap(serial, 370, cachedTapY)
+                    nextCacheTap := A_TickCount + 1200
+                }
+                Sleep, 150
+                pFastC := GrabFrameBmp(serial)
+                if (pFastC) {
+                    prepC := IsPrepScreenOpen(pFastC)
+                    Gdip_DisposeImage(pFastC)
+                    if (prepC)
+                        return true
+                }
+            }
+            cachedTapY := 0
+        }
+    } else {
+        pBmp := GrabFrameBmp(serial)
         if (pBmp) {
             prep := IsPrepScreenOpen(pBmp)
             Gdip_DisposeImage(pBmp)
@@ -1804,7 +3052,7 @@ OpenTargetBattle(serial, battleId, title, diffLabel, kind) {
     if (tapY <= 0) {
         if (!WaitPausedOrStop())
             return false
-        Sleep, 600
+        Sleep, 500
         if (GrabDeviceShot(serial, shot)) {
             pBmp := LoadShotBmp(shot)
             if (pBmp) {
@@ -1844,6 +3092,9 @@ OpenTargetBattle(serial, battleId, title, diffLabel, kind) {
         }
     }
 
+    if (tapY <= 0 && GrabDeviceShot(serial, shot))
+        tapY := FindVisibleBattleCardY(shot, titleCandidates, diffLabel, kind, lastBands, true)
+
     if (tapY <= 0)
         return false
 
@@ -1852,52 +3103,48 @@ OpenTargetBattle(serial, battleId, title, diffLabel, kind) {
     Loop {
         if (!WaitPausedOrStop())
             return false
-        if (GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
-            if (!pBmp) {
-                Sleep, 200
-                continue
-            }
+        pBmp := GrabFrameBmp(serial)
+        if (pBmp) {
             prep := IsPrepScreenOpen(pBmp)
             Gdip_DisposeImage(pBmp)
             if (prep) {
-                Sleep, 350
+                Sleep, 300
                 GrabDeviceShot(serial, shot)
                 if (!PrepTitleMatches(shot, titleCandidates)) {
                     ClosePrepToLobby(serial, 6000)
                     return false
                 }
+                cachedTapY := tapY
                 return true
             }
         }
         if (A_TickCount > deadline)
             return false
         if (A_TickCount >= nextTap) {
-            Tap(serial, 270, tapY)
-            nextTap := A_TickCount + 1400
+            Tap(serial, 370, tapY)
+            nextTap := A_TickCount + 1200
         }
-        Sleep, 200
+        Sleep, 150
     }
 }
 
-AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := "") {
+AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := "", isFarmMode := false, ByRef outLandedInPrep := false) {
     global g_DataDir
     failReason := ""
+    outLandedInPrep := false
     shot := g_DataDir . "\_screen.png"
-    deadline := A_TickCount + (timeoutSec * 1000)
+    startTick := A_TickCount
+    deadline := startTick + (timeoutSec * 1000)
     cleanLobbyFrames := 0
+    cleanPrepFrames := 0
     nextTap := 0
     lastPopupCheck := 0
     while (A_TickCount <= deadline) {
         if (!WaitPausedOrStop())
             return false
-        if (!GrabDeviceShot(serial, shot)) {
-            Sleep, 250
-            continue
-        }
-        pBmp := LoadShotBmp(shot)
+        pBmp := GrabFrameBmp(serial)
         if (!pBmp) {
-            Sleep, 250
+            Sleep, 150
             continue
         }
         lobby := IsCategoryLobby(pBmp)
@@ -1905,8 +3152,11 @@ AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := ""
         Gdip_DisposeImage(pBmp)
 
         if (lobby) {
+            cleanPrepFrames := 0
             cleanLobbyFrames++
             if (cleanLobbyFrames >= 2) {
+                if (isFarmMode)
+                    return true
                 if (kind != "random") {
                     Sleep, 350
                     return true
@@ -1915,12 +3165,8 @@ AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := ""
                 while (A_TickCount <= watchEnd) {
                     if (!WaitPausedOrStop())
                         return false
-                    if (GrabDeviceShot(serial, shot)) {
-                        pBmp2 := LoadShotBmp(shot)
-                        if (!pBmp2) {
-                            Sleep, 150
-                            continue
-                        }
+                    pBmp2 := GrabFrameBmp(serial)
+                    if (pBmp2) {
                         prep2 := IsPrepScreenOpen(pBmp2)
                         Gdip_DisposeImage(pBmp2)
                         if (prep2)
@@ -1930,45 +3176,66 @@ AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := ""
                 }
                 return true
             }
-            Sleep, 250
+            Sleep, 150
             continue
         }
         cleanLobbyFrames := 0
 
-        ; Periodically check for unexpected defeat or error dialog
-        if (!prep && (A_TickCount - lastPopupCheck) >= 3500) {
+        if (isFarmMode && prep && (A_TickCount - startTick) >= 3000) {
+            cleanPrepFrames++
+            if (cleanPrepFrames >= 2) {
+                outLandedInPrep := true
+                return true
+            }
+            Sleep, 150
+            continue
+        }
+        cleanPrepFrames := 0
+
+        ; Check for unexpected defeat or error dialog only after 14s (skips OCR on normal fast wins)
+        if (!prep && (A_TickCount - startTick) >= 14000 && (A_TickCount - lastPopupCheck) >= 5000) {
             lastPopupCheck := A_TickCount
-            popKind := IsErrorOrDefeatPopup(shot)
-            if (popKind != "") {
-                failReason := popKind . " screen detected after resume"
-                return false
+            if (GrabDeviceShot(serial, shot)) {
+                popKind := IsErrorOrDefeatPopup(shot)
+                if (popKind != "") {
+                    failReason := popKind . " screen detected after resume"
+                    return false
+                }
             }
         }
 
         if (A_TickCount >= nextTap) {
             if (prep) {
                 Tap(serial, 270, 912)
-                nextTap := A_TickCount + 1400
+                nextTap := A_TickCount + 1200
             } else {
                 Tap(serial, 355, 905)
-                nextTap := A_TickCount + 950
+                nextTap := A_TickCount + 550
             }
         }
-        Sleep, 200
+        Sleep, 150
     }
     failReason := "timed out returning to lobby"
     return false
 }
 
-ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
-    global g_PrefsPath, g_Pkg, g_DataDir
+ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false, ByRef outLandedInPrep := false) {
+    global g_PrefsPath, g_Pkg, g_AdbExe, g_LastPushedHex, g_FarmWins, g_mbHudDeckLabel
+    global g_EnableSpeed3x, g_TargetInstance
     errMsg := ""
-    shot := g_DataDir . "\_screen.png"
+    outLandedInPrep := false
 
-    pushRes := AdbPushFile(serial, runObj.hexPath, "/data/local/tmp/mb_run.hex")
-    if (pushRes.exitCode != 0) {
-        errMsg := "Failed to push run hex: " . pushRes.stderr
-        return false
+    hexCacheKey := serial . "|" . runObj.hexPath
+    if (g_LastPushedHex != hexCacheKey) {
+        if (isFarmMode)
+            MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Pushing skeleton...", g_mbHudDeckLabel, "4ADE80")
+        pushRes := AdbPushFile(serial, runObj.hexPath, "/data/local/tmp/mb_run.hex")
+        if (pushRes.exitCode != 0) {
+            g_LastPushedHex := ""
+            errMsg := "Failed to push run hex: " . pushRes.stderr
+            return false
+        }
+        g_LastPushedHex := hexCacheKey
     }
 
     ; Ensure Auto is OFF before starting
@@ -1976,13 +3243,9 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
     Loop {
         if (!WaitPausedOrStop())
             return false
-        if (!GrabDeviceShot(serial, shot)) {
-            Sleep, 250
-            continue
-        }
-        pBmp := LoadShotBmp(shot)
+        pBmp := GrabFrameBmp(serial)
         if (!pBmp) {
-            Sleep, 250
+            Sleep, 150
             continue
         }
         autoOn := IsAutoOn(pBmp)
@@ -1994,14 +3257,15 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
             return false
         }
         Tap(serial, 485, 905)
-        Sleep, 500
+        Sleep, 400
     }
 
-    AdbShell(serial, "rm -f " . g_PrefsPath)
-    Tap(serial, 270, 815)
+    if (isFarmMode)
+        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Starting battle...", g_mbHudDeckLabel, "4ADE80")
+    RunWait, "%g_AdbExe%" -s %serial% shell "rm -f %g_PrefsPath% && input tap 270 815", , Hide UseErrorLevel
 
     prefDeadline := A_TickCount + 45000
-    nextBattleTap := A_TickCount + 2500
+    nextBattleTap := A_TickCount + 2200
     prev := 0
     stable := 0
     stableSince := 0
@@ -2009,7 +3273,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
     while (A_TickCount <= prefDeadline) {
         if (!WaitPausedOrStop())
             return false
-        Sleep, 600
+        Sleep, 300
         r := AdbShell(serial, "stat -c '%s' " . g_PrefsPath . " 2>/dev/null || echo 0")
         szStr := Trim(StrReplace(r.stdout, "`r"), "`n ")
         sz := RegExMatch(szStr, "^\d+$") ? (szStr + 0) : 0
@@ -2029,8 +3293,8 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
         prev := sz
 
         menuVis := false
-        if (sz > 1000 && GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
+        if (sz > 1000) {
+            pBmp := GrabFrameBmp(serial)
             if (pBmp) {
                 menuVis := IsBattleMenuVisible(pBmp)
                 Gdip_DisposeImage(pBmp)
@@ -2040,18 +3304,18 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
             ready := true
             break
         }
-        if (sz > 1000 && stableSince > 0 && (A_TickCount - stableSince) >= 5000) {
+        if (sz > 1000 && stableSince > 0 && (A_TickCount - stableSince) >= 4500) {
             ready := true
             break
         }
-        if (sz <= 1000 && A_TickCount >= nextBattleTap && GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
+        if (sz <= 1000 && A_TickCount >= nextBattleTap) {
+            pBmp := GrabFrameBmp(serial)
             if (pBmp) {
                 prep := IsPrepScreenOpen(pBmp)
                 Gdip_DisposeImage(pBmp)
                 if (prep) {
                     Tap(serial, 270, 815)
-                    nextBattleTap := A_TickCount + 2500
+                    nextBattleTap := A_TickCount + 2200
                 }
             }
         }
@@ -2062,34 +3326,32 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
         return false
     }
 
-    ; Force-stop and verify PID exited before mutating SoloBattleResumeUserPrefs
-    AdbShell(serial, "am force-stop " . g_Pkg)
-    stopDeadline := A_TickCount + 5000
-    Loop {
-        pr := AdbShell(serial, "pidof " . g_Pkg . " 2>/dev/null || echo")
-        if (Trim(StrReplace(pr.stdout, "`r"), "`n ") = "")
-            break
-        if (A_TickCount > stopDeadline) {
-            AdbShell(serial, "rm -f " . g_PrefsPath)
+    ; Batched force-stop -> wait exit -> helper inject -> am start (single ADB shell)
+    if (isFarmMode)
+        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Injecting & rebooting...", g_mbHudDeckLabel, "7AA2F7")
+    batchCmd := "am force-stop " . g_Pkg
+        . "; i=0; while [ $i -lt 40 ] && pidof " . g_Pkg . " >/dev/null 2>&1; do (sleep 0.1 2>/dev/null || sleep 1); i=$((i+1)); done"
+        . "; if pidof " . g_Pkg . " >/dev/null 2>&1; then rm -f " . g_PrefsPath . "; echo MB_ERR_STOP; exit 11; fi"
+        . "; /data/ptcgp/main-battle-helper battle --record /data/local/tmp/mb_run.hex || { rm -f " . g_PrefsPath . "; am start -n " . g_Pkg . "/com.unity3d.player.UnityPlayerActivity >/dev/null 2>&1; echo MB_ERR_INJ; exit 12; }"
+        . "; am start -n " . g_Pkg . "/com.unity3d.player.UnityPlayerActivity >/dev/null 2>&1"
+    batchRes := AdbShell(serial, batchCmd)
+    if (batchRes.exitCode != 0) {
+        g_LastPushedHex := ""
+        comb := Trim(batchRes.stdout . " " . batchRes.stderr)
+        if (InStr(comb, "MB_ERR_STOP"))
             errMsg := "Game process did not exit after force-stop."
-            return false
-        }
-        AdbShell(serial, "am force-stop " . g_Pkg)
-        Sleep, 400
-    }
-    Sleep, 300
-
-    inj := AdbShell(serial, "/data/ptcgp/main-battle-helper battle --record /data/local/tmp/mb_run.hex")
-    if (inj.exitCode != 0) {
-        errMsg := "Helper inject failed: " . Trim(inj.stderr . " " . inj.stdout)
-        AdbShell(serial, "rm -f " . g_PrefsPath)
-        AdbShell(serial, "monkey -p " . g_Pkg . " -c android.intent.category.LAUNCHER 1")
+        else if (InStr(comb, "MB_ERR_INJ"))
+            errMsg := "Helper inject failed: " . StrReplace(comb, "MB_ERR_INJ", "")
+        else
+            errMsg := "Batched inject/restart failed: " . comb
         return false
     }
 
-    AdbShell(serial, "monkey -p " . g_Pkg . " -c android.intent.category.LAUNCHER 1")
-    Sleep, 2500
+    Sleep, 1500
 
+    launchTick := A_TickCount
+    relaunchedOnce := false
+    speedAppliedBoot := false
     bootDeadline := A_TickCount + 45000
     nextWelcomeTap := 0
     resumeFound := false
@@ -2098,22 +3360,33 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
             AdbShell(serial, "rm -f " . g_PrefsPath)
             return false
         }
-        if (GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
-            if (pBmp) {
-                isRes := IsResumePopupOpen(pBmp)
-                Gdip_DisposeImage(pBmp)
-                if (isRes) {
-                    resumeFound := true
-                    break
-                }
+        if (!speedAppliedBoot && g_EnableSpeed3x && (A_TickCount - launchTick) >= 2500) {
+            MB_SetGameSpeed(g_TargetInstance, 3)
+            speedAppliedBoot := true
+        }
+        if (!relaunchedOnce && (A_TickCount - launchTick) > 10000) {
+            prChk := AdbShell(serial, "pidof " . g_Pkg . " 2>/dev/null || echo")
+            if (Trim(StrReplace(prChk.stdout, "`r"), "`n ") = "") {
+                AdbShell(serial, "am start -n " . g_Pkg . "/com.unity3d.player.UnityPlayerActivity")
+                speedAppliedBoot := false
+                Sleep, 1500
+            }
+            relaunchedOnce := true
+        }
+        pBmp := GrabFrameBmp(serial)
+        if (pBmp) {
+            isRes := IsResumePopupOpen(pBmp)
+            Gdip_DisposeImage(pBmp)
+            if (isRes) {
+                resumeFound := true
+                break
             }
         }
         if (A_TickCount >= nextWelcomeTap) {
             Tap(serial, 270, 800)
-            nextWelcomeTap := A_TickCount + 2500
+            nextWelcomeTap := A_TickCount + 1200
         }
-        Sleep, 350
+        Sleep, 180
     }
     if (!resumeFound) {
         AdbShell(serial, "rm -f " . g_PrefsPath)
@@ -2121,17 +3394,15 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
         return false
     }
 
+    if (isFarmMode)
+        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Resuming battle...", g_mbHudDeckLabel, "4ADE80")
     confirmDeadline := A_TickCount + 10000
     nextTap := 0
     while (A_TickCount <= confirmDeadline) {
         if (!WaitPausedOrStop())
             return false
-        if (GrabDeviceShot(serial, shot)) {
-            pBmp := LoadShotBmp(shot)
-            if (!pBmp) {
-                Sleep, 250
-                continue
-            }
+        pBmp := GrabFrameBmp(serial)
+        if (pBmp) {
             popupUp := IsResumePopupOpen(pBmp)
             Gdip_DisposeImage(pBmp)
             if (!popupUp)
@@ -2139,14 +3410,19 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
         }
         if (A_TickCount >= nextTap) {
             Tap(serial, 388, 638)
-            nextTap := A_TickCount + 1500
+            nextTap := A_TickCount + 1000
         }
-        Sleep, 250
+        Sleep, 150
     }
 
-    Sleep, 4000
+    if (g_EnableSpeed3x)
+        MB_SetGameSpeed(g_TargetInstance, 3)
+
+    Sleep, 1500
+    if (isFarmMode)
+        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Claiming victory...", g_mbHudDeckLabel, "4ADE80")
     advErr := ""
-    if (!AdvancePostVictoryToLobby(serial, runObj.kind, 65, advErr)) {
+    if (!AdvancePostVictoryToLobby(serial, runObj.kind, 65, advErr, isFarmMode, outLandedInPrep)) {
         errMsg := (advErr != "") ? advErr : "Failed advancing post-victory to lobby."
         return false
     }
@@ -2155,14 +3431,274 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "") {
         ms := delaySec * 1000
         endTick := A_TickCount + ms
         while (A_TickCount < endTick && WaitPausedOrStop())
-            Sleep, 250
+            Sleep, 200
     }
     return true
+}
+
+RunExpertRandomFarm() {
+    global g_TargetSerial, g_TargetInstance, g_PlanFingerprint, g_FarmConfig
+    global g_Running, g_Paused, g_StopRequested, g_PrefsPath, g_Pkg
+    global g_FarmWins, g_FarmTargetWins, g_FarmStartTick, g_FarmTotalSec, g_FarmRowColors
+    global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_FarmPhaseStats, g_mbHudDeckLabel
+    global g_LastPushedHex, g_EnableSpeed3x
+    global uiChkOwned, uiDelayEdit
+
+    Gui, MainB:Submit, NoHide
+    if (!IsObject(g_FarmConfig) || g_PlanFingerprint != CurrentPlanFingerprint()) {
+        SetStateBadge("LOADING", "7AA2F7")
+        if (!RefreshFarmTarget(true)) {
+            SetStateBadge("ERROR", "E06C75")
+            return
+        }
+    }
+    if (!IsObject(g_FarmConfig) || g_FarmConfig.battleId = "") {
+        SetStatus("No Expert Random Battle available to farm.", "E06C75")
+        SetStateBadge("ERROR", "E06C75")
+        return
+    }
+    if (g_FarmConfig.skelHex = "" || !FileExist(g_FarmConfig.skelHex)) {
+        SetStatus("Selected skeleton file missing: " . g_FarmConfig.skelHex, "E06C75")
+        SetStateBadge("ERROR", "E06C75")
+        return
+    }
+    if (uiChkOwned && g_FarmConfig.skelMissing > 0) {
+        SetStatus("No 100%-owned skeleton found (missing " . g_FarmConfig.skelMissing . " card(s)). Capture one or uncheck 'Only cards owned by Main'.", "E06C75")
+        SetStateBadge("ERROR", "E06C75")
+        return
+    }
+    resErr := ""
+    if (!CheckDeviceResolution(g_TargetSerial, resErr)) {
+        SetStatus(resErr, "E06C75")
+        SetStateBadge("ERROR", "E06C75")
+        return
+    }
+    if (!g_FarmConfig.campaignActive) {
+        closeStr := (g_FarmConfig.campaignClose != "") ? (" (ended " . FormatUtcCompact(g_FarmConfig.campaignClose) . ")") : ""
+        MsgBox, 0x24, Farm Expert Random, Promo drop campaign is currently inactive%closeStr%. Continue farming Expert Random anyway?
+        IfMsgBox, No
+            return
+    }
+
+    targetWins := GetFarmTargetWins()
+    delaySec := (uiDelayEdit + 0 >= 0) ? (uiDelayEdit + 0) : 1
+    g_Running := true
+    g_Paused := false
+    g_StopRequested := false
+    g_FarmWins := 0
+    g_FarmTotalSec := 0
+    g_FarmAvgSec := 0
+    g_FarmRph := 0
+    g_FarmStartTick := A_TickCount
+    g_FarmRowColors := {}
+    g_FarmCachedTapY := 0
+    g_LastPushedHex := ""
+
+    Gui, MainB:Default
+    LV_Delete()
+    UpdateFarmSummaryChips(g_FarmConfig, 0, targetWins, 0, 0)
+    UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, "Starting session...", 0x4ADE80)
+    UpdateFarmDustRow(g_FarmConfig, 0, 0, targetWins)
+    g_mbHudDeckLabel := "Expert Random | " . g_FarmConfig.skelName
+    g_FarmPhaseStats := "Wins: " . ((targetWins > 0) ? ("0/" . targetWins) : "0") . " | " . g_FarmConfig.skelName
+
+    SetStateBadge("FARMING", "4ADE80")
+    GuiControl, MainB:Disable, uiBtnRefresh
+    GuiControl, MainB:Disable, uiBtnStart
+    GuiControl, MainB:Disable, uiBtnCapture
+    GuiControl, MainB:Disable, uiInstDDL
+    GuiControl, MainB:Disable, uiModeDDL
+    GuiControl, MainB:Disable, uiChkStepUp
+    GuiControl, MainB:Disable, uiChkRandom
+    GuiControl, MainB:Disable, uiChkInfinite
+    GuiControl, MainB:Disable, uiChkOwned
+    GuiControl, MainB:Disable, uiChkSpeed3x
+    GuiControl, MainB:Disable, uiDelayEdit
+    GuiControl, MainB:Disable, uiFarmTargetEdit
+    GuiControl, MainB:Enable, uiBtnPause
+    GuiControl, MainB:Enable, uiBtnStop
+
+    ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
+    Gui, MainB:Hide
+    MB_UpdateOverlay("Promo Farm starting...", g_mbHudDeckLabel, "4ADE80")
+    MB_RefreshFarmHudMetrics()
+    MB_SyncHudButtons()
+    if (g_EnableSpeed3x)
+        MB_SetGameSpeed(g_TargetInstance, 3)
+
+    runObj := {index: 1, kind: "random", diff: "Expert", battleId: g_FarmConfig.battleId, title: g_FarmConfig.title, skel: g_FarmConfig.skelName, hexPath: g_FarmConfig.skelHex, tasks: "Promo Farm"}
+    consecErrors := 0
+    inLobby := false
+    landedInPrep := false
+    hadError := false
+    lastErr := ""
+
+    try {
+        while (WaitPausedOrStop() && (targetWins = 0 || g_FarmWins < targetWins)) {
+            runStartTick := A_TickCount
+            targetLabel := (targetWins > 0) ? ((g_FarmWins + 1) . "/" . targetWins) : ("#" . (g_FarmWins + 1))
+            SetStatus("Farming win " . targetLabel . ": " . g_FarmConfig.title . " [" . g_FarmConfig.skelName . "]", "7AA2F7")
+
+            stepErr := ""
+            if (landedInPrep) {
+                pChk := GrabFrameBmp(g_TargetSerial)
+                if (pChk) {
+                    stillPrep := IsPrepScreenOpen(pChk)
+                    Gdip_DisposeImage(pChk)
+                    if (!stillPrep)
+                        landedInPrep := false
+                } else {
+                    landedInPrep := false
+                }
+            }
+
+            if (!landedInPrep) {
+                if (!inLobby) {
+                    MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Entering Random lobby...", g_mbHudDeckLabel, "4ADE80")
+                    if (!EnterCategoryLobby(g_TargetSerial, "random")) {
+                        if (g_StopRequested)
+                            break
+                        stepErr := "Failed to enter random lobby."
+                    } else {
+                        inLobby := true
+                    }
+                }
+                if (stepErr = "") {
+                    MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Opening Expert...", g_mbHudDeckLabel, "4ADE80")
+                    if (!OpenTargetBattle(g_TargetSerial, runObj.battleId, runObj.title, runObj.diff, "random", g_FarmCachedTapY, true)) {
+                        if (g_StopRequested)
+                            break
+                        stepErr := "Failed to open battle: " . runObj.title
+                        inLobby := false
+                        g_FarmCachedTapY := 0
+                    }
+                }
+            }
+
+            nextLandedInPrep := false
+            if (stepErr = "") {
+                runErr := ""
+                if (!ExecuteFastRun(g_TargetSerial, runObj, delaySec, runErr, true, nextLandedInPrep)) {
+                    if (g_StopRequested)
+                        break
+                    stepErr := (runErr != "") ? runErr : ("Run failed on " . runObj.title)
+                    inLobby := false
+                    landedInPrep := false
+                    g_FarmCachedTapY := 0
+                    g_LastPushedHex := ""
+                }
+            }
+
+            if (stepErr != "") {
+                consecErrors++
+                if (consecErrors >= 3) {
+                    UpdateFarmLiveRow("FAIL", g_FarmConfig.title, g_FarmConfig.skelName, stepErr, 0xE06C75)
+                    AppendFarmEventRow("FAIL", g_FarmConfig.title, g_FarmConfig.skelName, stepErr . " (3/3 exhausted)", 0xE06C75)
+                    MB_UpdateOverlay("FAIL (3/3 retries exhausted)", stepErr, "E06C75")
+                    hadError := true
+                    lastErr := stepErr
+                    break
+                }
+                AppendFarmEventRow("RETRY", g_FarmConfig.title, g_FarmConfig.skelName, stepErr . " (" . consecErrors . "/3)", 0xE5C07B)
+                SetStatus("Transient error (" . consecErrors . "/3): " . stepErr . " - recovering...", "E5C07B")
+                MB_UpdateOverlay("Retry " . consecErrors . "/3 | Recovering...", stepErr, "E5C07B")
+                inLobby := false
+                landedInPrep := false
+                g_FarmCachedTapY := 0
+                g_LastPushedHex := ""
+                AdbShell(g_TargetSerial, "rm -f " . g_PrefsPath)
+                prChk := AdbShell(g_TargetSerial, "pidof " . g_Pkg . " 2>/dev/null || echo")
+                if (Trim(StrReplace(prChk.stdout, "`r"), "`n ") = "")
+                    AdbShell(g_TargetSerial, "am start -n " . g_Pkg . "/com.unity3d.player.UnityPlayerActivity")
+                Loop, 10 {
+                    if (!WaitPausedOrStop())
+                        break
+                    Sleep, 250
+                }
+                if (g_EnableSpeed3x)
+                    MB_SetGameSpeed(g_TargetInstance, 3)
+                continue
+            }
+
+            consecErrors := 0
+            landedInPrep := nextLandedInPrep
+            inLobby := !nextLandedInPrep
+            g_FarmWins++
+            runSec := Round((A_TickCount - runStartTick) / 1000.0, 1)
+            g_FarmTotalSec += runSec
+            g_FarmAvgSec := Round(g_FarmTotalSec / g_FarmWins, 1)
+            elapsedHr := Max(0.001, (A_TickCount - g_FarmStartTick) / 3600000.0)
+            g_FarmRph := Round(g_FarmWins / elapsedHr, 1)
+            promos := g_FarmConfig.campaignActive ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
+            f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, g_FarmConfig.campaignActive ? g_FarmConfig.dropPct : 0, targetWins)
+
+            liveDetail := "W:" . g_FarmWins . " | " . Round(g_FarmAvgSec) . "s | " . Round(g_FarmRph) . "/h" . (g_FarmConfig.campaignActive ? (" | ~" . FormatDustCompact(f.earned) . " dust") : "")
+            UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, liveDetail, 0x4ADE80)
+            UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
+            UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, targetWins, g_FarmAvgSec, g_FarmRph)
+            g_FarmPhaseStats := "Wins: " . ((targetWins > 0) ? (g_FarmWins . "/" . targetWins) : g_FarmWins) . (g_FarmConfig.campaignActive ? (" | ~" . promos . " promo") : "") . " | " . Round(g_FarmRph) . "/h"
+            MB_UpdateOverlay("Win #" . g_FarmWins . " done (" . Round(runSec) . "s)", g_mbHudDeckLabel, "4ADE80")
+            MB_RefreshFarmHudMetrics()
+        }
+    } catch e {
+        lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
+        hadError := true
+    } finally {
+        g_Running := false
+        g_Paused := false
+        if (g_EnableSpeed3x)
+            MB_SetGameSpeed(g_TargetInstance, 1)
+        GuiControl, MainB:, uiBtnPause, Pause
+        Ui_ClearButtonAccent("MainB", "uiBtnPause")
+        GuiControl, MainB:Disable, uiBtnPause
+        GuiControl, MainB:Disable, uiBtnStop
+        GuiControl, MainB:Enable, uiBtnRefresh
+        GuiControl, MainB:Enable, uiBtnStart
+        GuiControl, MainB:Enable, uiBtnCapture
+        GuiControl, MainB:Enable, uiInstDDL
+        GuiControl, MainB:Enable, uiModeDDL
+        GuiControl, MainB:Enable, uiChkOwned
+        GuiControl, MainB:Enable, uiChkSpeed3x
+        GuiControl, MainB:Enable, uiDelayEdit
+        SyncModeUiState()
+        MB_SyncHudButtons()
+    }
+
+    promosFinal := g_FarmConfig.campaignActive ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
+    fFinal := CalcPromoDustForecast(g_FarmWins, g_FarmRph, g_FarmConfig.campaignActive ? g_FarmConfig.dropPct : 0, targetWins)
+    dustSuffix := (g_FarmConfig.campaignActive && fFinal.earned > 0) ? (", ~" . FormatDustCompact(fFinal.earned) . " dust") : ""
+    promoSuffix := g_FarmConfig.campaignActive ? (", ~" . promosFinal . " promo(s)") : ""
+    avgSuffix := (g_FarmWins > 0) ? (", avg " . Round(g_FarmAvgSec) . "s") : ""
+    UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
+    MB_RefreshFarmHudMetrics()
+    if (hadError) {
+        SetStatus("Farm error: " . lastErr . " (wins: " . g_FarmWins . promoSuffix . dustSuffix . avgSuffix . ")", "E06C75")
+        SetStateBadge("ERROR", "E06C75")
+        MB_UpdateOverlay("ERROR: " . lastErr, g_mbHudDeckLabel, "E06C75")
+        return
+    }
+    if (g_StopRequested) {
+        UpdateFarmLiveRow("STOP", g_FarmConfig.title, g_FarmConfig.skelName, "Stopped | W:" . g_FarmWins . dustSuffix, 0xE5C07B)
+        SetStatus("Farm stopped after " . g_FarmWins . " win(s)" . promoSuffix . dustSuffix . avgSuffix . ".", "E5C07B")
+        SetStateBadge("STOPPED", "E5C07B")
+        MB_UpdateOverlay("STOPPED", g_mbHudDeckLabel, "E5C07B")
+        return
+    }
+    UpdateFarmLiveRow("DONE", g_FarmConfig.title, g_FarmConfig.skelName, "Done | W:" . g_FarmWins . dustSuffix . avgSuffix, 0x6CC644)
+    SetStatus("Farm target reached: " . g_FarmWins . " win(s)" . promoSuffix . dustSuffix . avgSuffix . ".", "6CC644")
+    SetStateBadge("DONE", "6CC644")
+    MB_UpdateOverlay("DONE: Target reached", g_mbHudDeckLabel, "6CC644")
 }
 
 OnRefreshPlan:
     if (g_Running)
         return
+    if (g_RunMode = "farm") {
+        SetStateBadge("LOADING", "7AA2F7")
+        if (!RefreshFarmTarget(false))
+            SetStateBadge("ERROR", "E06C75")
+        return
+    }
     SetStateBadge("PLANNING", "7AA2F7")
     if (!RefreshAndPlan())
         SetStateBadge("ERROR", "E06C75")
@@ -2171,6 +3707,10 @@ return
 OnStart:
     if (g_Running)
         return
+    if (g_RunMode = "farm") {
+        RunExpertRandomFarm()
+        return
+    }
     Gui, MainB:Submit, NoHide
     if (g_PlanRuns.Length() = 0 || g_PlanFingerprint != CurrentPlanFingerprint()) {
         SetStateBadge("PLANNING", "7AA2F7")
@@ -2200,25 +3740,41 @@ OnStart:
     GuiControl, MainB:Disable, uiBtnStart
     GuiControl, MainB:Disable, uiBtnCapture
     GuiControl, MainB:Disable, uiInstDDL
+    GuiControl, MainB:Disable, uiModeDDL
     GuiControl, MainB:Disable, uiChkStepUp
     GuiControl, MainB:Disable, uiChkRandom
+    GuiControl, MainB:Disable, uiChkInfinite
     GuiControl, MainB:Disable, uiChkOwned
+    GuiControl, MainB:Disable, uiChkSpeed3x
     GuiControl, MainB:Disable, uiDelayEdit
+    GuiControl, MainB:Disable, uiFarmTargetEdit
     GuiControl, MainB:Enable, uiBtnPause
     GuiControl, MainB:Enable, uiBtnStop
+
+    ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
+    Gui, MainB:Hide
+    MB_UpdateOverlay("BattleTry Plan starting...", "0/" . g_PlanRuns.Length() . " runs", "4ADE80")
+    MB_UpdateMetrics("Runs: 0/" . g_PlanRuns.Length(), "Preparing BattleTry plan...")
+    MB_SyncHudButtons()
+    if (g_EnableSpeed3x)
+        MB_SetGameSpeed(g_TargetInstance, 3)
 
     okCnt := 0
     hadError := false
     lastErr := ""
     currentKind := ""
+    planStartTick := A_TickCount
+    planTotalSec := 0
     try {
         Gui, MainB:Default
         for idx, runObj in g_PlanRuns {
             if (!WaitPausedOrStop())
                 break
+            rStartTick := A_TickCount
             LV_Modify(0, "-Select")
             LV_Modify(idx, "Select Focus Vis")
             SetStatus("Run " . idx . "/" . g_PlanRuns.Length() . ": " . runObj.title . " [" . runObj.skel . "] -> " . runObj.tasks, "7AA2F7")
+            MB_UpdateOverlay("Run " . idx . "/" . g_PlanRuns.Length() . " | " . runObj.title, runObj.skel . " | " . runObj.tasks, "4ADE80")
             if (currentKind != runObj.kind) {
                 if (!EnterCategoryLobby(g_TargetSerial, runObj.kind)) {
                     lastErr := "Failed to enter " . runObj.kind . " lobby."
@@ -2242,6 +3798,11 @@ OnStart:
                 break
             }
             okCnt++
+            planTotalSec += Round((A_TickCount - rStartTick) / 1000.0, 1)
+            pAvg := Round(planTotalSec / okCnt, 1)
+            pRph := Round(okCnt / Max(0.001, (A_TickCount - planStartTick) / 3600000.0), 1)
+            pEta := (okCnt < g_PlanRuns.Length()) ? FormatDurationCompact((g_PlanRuns.Length() - okCnt) * pAvg) : "0s"
+            MB_UpdateMetrics("Runs: " . okCnt . "/" . g_PlanRuns.Length() . " | " . Round(pRph) . "/h", "Avg: " . Round(pAvg) . "s | ETA: " . pEta)
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
@@ -2249,6 +3810,8 @@ OnStart:
     } finally {
         g_Running := false
         g_Paused := false
+        if (g_EnableSpeed3x)
+            MB_SetGameSpeed(g_TargetInstance, 1)
         GuiControl, MainB:, uiBtnPause, Pause
         Ui_ClearButtonAccent("MainB", "uiBtnPause")
         GuiControl, MainB:Disable, uiBtnPause
@@ -2257,25 +3820,30 @@ OnStart:
         GuiControl, MainB:Enable, uiBtnStart
         GuiControl, MainB:Enable, uiBtnCapture
         GuiControl, MainB:Enable, uiInstDDL
-        GuiControl, MainB:Enable, uiChkStepUp
-        GuiControl, MainB:Enable, uiChkRandom
+        GuiControl, MainB:Enable, uiModeDDL
         GuiControl, MainB:Enable, uiChkOwned
+        GuiControl, MainB:Enable, uiChkSpeed3x
         GuiControl, MainB:Enable, uiDelayEdit
+        SyncModeUiState()
+        MB_SyncHudButtons()
     }
 
     if (hadError) {
         SetStatus(lastErr . " (completed " . okCnt . "/" . g_PlanRuns.Length() . ")", "E06C75")
         SetStateBadge("ERROR", "E06C75")
+        MB_UpdateOverlay("ERROR: " . lastErr, "Completed " . okCnt . "/" . g_PlanRuns.Length() . " runs", "E06C75")
         return
     }
     if (g_StopRequested) {
         SetStatus("Stopped after " . okCnt . "/" . g_PlanRuns.Length() . " run(s).", "E5C07B")
         SetStateBadge("STOPPED", "E5C07B")
+        MB_UpdateOverlay("STOPPED", "Completed " . okCnt . "/" . g_PlanRuns.Length() . " runs", "E5C07B")
         return
     }
 
     SetStatus("Finished " . okCnt . "/" . g_PlanRuns.Length() . " planned run(s). Re-reading RAM status...", "9AA0A6")
     SetStateBadge("PLANNING", "7AA2F7")
+    MB_UpdateOverlay("DONE: Finished " . okCnt . "/" . g_PlanRuns.Length() . " runs", "Refreshing RAM status...", "6CC644")
     if (!RefreshAndPlan())
         SetStateBadge("ERROR", "E06C75")
 return
@@ -2289,11 +3857,14 @@ OnPause:
         Ui_SetButtonAccent("MainB", "uiBtnPause", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
         SetStateBadge("PAUSED", "E5C07B")
         SetStatus("Paused.", "E5C07B")
+        MB_UpdateOverlay("PAUSED", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Click Resume to continue", "E5C07B")
     } else {
         Ui_ClearButtonAccent("MainB", "uiBtnPause")
-        SetStateBadge("RUNNING", "4ADE80")
+        SetStateBadge((g_RunMode = "farm") ? "FARMING" : "RUNNING", "4ADE80")
         SetStatus("Resumed.", "7AA2F7")
+        MB_UpdateOverlay("Resumed...", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Running BattleTry plan", "4ADE80")
     }
+    MB_SyncHudButtons()
 return
 
 OnStop:
@@ -2305,6 +3876,8 @@ OnStop:
     Ui_ClearButtonAccent("MainB", "uiBtnPause")
     SetStateBadge("STOPPING", "E06C75")
     SetStatus("Stop requested.", "E06C75")
+    MB_UpdateOverlay("STOPPING...", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Waiting for current step", "E06C75")
+    MB_SyncHudButtons()
 return
 
 OnCaptureSkeleton:
