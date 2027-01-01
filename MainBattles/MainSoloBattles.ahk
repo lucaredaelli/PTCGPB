@@ -4400,6 +4400,11 @@ RunExpertRandomFarm() {
             inLobby := false
             landedInPrep := false
             g_FarmCachedTapY := 0
+            if (!g_StopRequested) {
+                MB_UptimeStart(IsObject(g_FarmEventHist) ? g_FarmEventHist.totalSec : 0)
+                g_FarmStartTick := A_TickCount
+                MB_RefreshOverlayUptime()
+            }
         }
         while (WaitPausedOrStop() && !g_StopAfterRun && (targetWins = 0 || g_FarmWins < targetWins)) {
             runStartTick := A_TickCount
