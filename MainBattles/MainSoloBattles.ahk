@@ -43,6 +43,9 @@ global g_PlanRuns := []
 global g_PlanFingerprint := ""
 global g_RunMode := "plan"
 global g_EnableSpeed3x := true
+global g_AutoClaimGifts := true
+global g_AutoClaimGiftEvery := 100
+global g_FarmWinsSinceGift := 0
 global g_FarmInfinite := true
 global g_FarmConfig := ""
 global g_FarmWins := 0, g_FarmTargetWins := 50, g_FarmStartTick := 0, g_FarmTotalSec := 0
@@ -66,6 +69,7 @@ global g_mbOverlayLastX := -99999, g_mbOverlayLastY := -99999, g_mbOverlayLastW 
 
 global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
 global uiChkStepUp, uiChkRandom, uiChkOwned, uiChkSpeed3x, uiDelayEdit
+global uiChkAutoClaimGifts, uiAutoClaimEveryEdit, uiAutoClaimUnitLbl, g_mbAutoClaimHwnd, g_mbAutoClaimFrame
 global uiStatus, uiLV, uiBtnRefresh, uiBtnStart, uiBtnPause, uiBtnStop, uiBtnCapture, uiBtnClose
 global uiStateBadge, uiSubHeader, uiHintText, uiSkelSummary
 global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbModeDDLHwnd, g_mbFarmTargetHwnd, g_mbFarmTargetFrame
@@ -118,22 +122,32 @@ BuildGui()
 return
 
 LoadToolPrefs() {
-    global g_DataDir, g_EnableSpeed3x
+    global g_DataDir, g_EnableSpeed3x, g_AutoClaimGifts, g_AutoClaimGiftEvery
     iniPath := g_DataDir . "\settings.ini"
     if (FileExist(iniPath)) {
         IniRead, sp, %iniPath%, Options, speed3x, 1
         g_EnableSpeed3x := (Trim(sp) != "0")
+        IniRead, ac, %iniPath%, Options, autoClaimGifts, 1
+        g_AutoClaimGifts := (Trim(ac) != "0")
+        IniRead, ace, %iniPath%, Options, autoClaimGiftEvery, 100
+        g_AutoClaimGiftEvery := (RegExMatch(Trim(ace), "^\d+$") && (ace + 0) >= 1) ? (ace + 0) : 100
     } else {
         g_EnableSpeed3x := true
+        g_AutoClaimGifts := true
+        g_AutoClaimGiftEvery := 100
     }
 }
 
 SaveToolPrefs() {
-    global g_DataDir, g_EnableSpeed3x
+    global g_DataDir, g_EnableSpeed3x, g_AutoClaimGifts, g_AutoClaimGiftEvery
     FileCreateDir, %g_DataDir%
     iniPath := g_DataDir . "\settings.ini"
     val := g_EnableSpeed3x ? "1" : "0"
     IniWrite, %val%, %iniPath%, Options, speed3x
+    acVal := g_AutoClaimGifts ? "1" : "0"
+    IniWrite, %acVal%, %iniPath%, Options, autoClaimGifts
+    aceVal := (g_AutoClaimGiftEvery + 0 >= 1) ? (g_AutoClaimGiftEvery + 0) : 100
+    IniWrite, %aceVal%, %iniPath%, Options, autoClaimGiftEvery
 }
 
 SanitizeFilename(s) {
@@ -397,8 +411,10 @@ LoadMuMuInstances() {
 
 BuildGui() {
     global g_TargetInstance, g_RunMode, g_FarmTargetWins, g_FarmInfinite, g_EnableSpeed3x, g_InstanceNames
+    global g_AutoClaimGifts, g_AutoClaimGiftEvery
     global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
     global uiChkStepUp, uiChkRandom, uiChkOwned, uiChkSpeed3x, uiDelayEdit
+    global uiChkAutoClaimGifts, uiAutoClaimEveryEdit, uiAutoClaimUnitLbl, g_mbAutoClaimHwnd, g_mbAutoClaimFrame
     global uiStatus, uiLV, uiBtnRefresh, uiBtnStart, uiBtnPause, uiBtnStop, uiBtnCapture, uiBtnClose
     global uiStateBadge, uiSubHeader, uiHintText, uiSkelSummary
     global g_mbMainHwnd, g_mbInstDDLHwnd, g_mbModeDDLHwnd, g_mbFarmTargetHwnd, g_mbFarmTargetFrame
@@ -449,27 +465,34 @@ BuildGui() {
     Gui, MainB:Add, Checkbox, x16 y196 w268 h20 Checked gOnFilterChanged vuiChkOwned, Only cards owned by Main
     chk3x := g_EnableSpeed3x ? "Checked" : ""
     Gui, MainB:Add, Checkbox, x16 y218 w268 h20 %chk3x% gOnSpeed3xChanged vuiChkSpeed3x, Enable 3x speed (Ctrl+3)
-    Gui, MainB:Add, Text, x16 y246 w196 +0x80 cE8E8E8, Delay between runs (s)
+    chkAc := g_AutoClaimGifts ? "Checked" : ""
+    Gui, MainB:Add, Checkbox, x16 y242 w158 h20 %chkAc% gOnAutoClaimGiftsChanged vuiChkAutoClaimGifts, Auto-claim Gifts every
+    disAc := g_AutoClaimGifts ? "" : "Disabled"
+    Gui, MainB:Add, Edit, x176 y240 w44 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 Number Center %disAc% +Hwndg_mbAutoClaimHwnd gOnAutoClaimEveryChanged Background15171B cWhite vuiAutoClaimEveryEdit, %g_AutoClaimGiftEvery%
+    g_mbAutoClaimFrame := Ui_AddInputFrame("MainB", 176, 240, 44, 22)
+    Ui_PadEdit(g_mbAutoClaimHwnd, 4, 3)
+    Gui, MainB:Add, Text, x226 y244 w58 +0x80 c9AA0A6 vuiAutoClaimUnitLbl, wins
+    Gui, MainB:Add, Text, x16 y274 w196 +0x80 cE8E8E8, Delay between runs (s)
     initDelay := (g_RunMode = "farm") ? "1" : "5"
-    Gui, MainB:Add, Edit, x222 y242 w62 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 Number Center +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, %initDelay%
-    Ui_AddInputFrame("MainB", 222, 242, 62, 22)
+    Gui, MainB:Add, Edit, x222 y270 w62 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 Number Center +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, %initDelay%
+    Ui_AddInputFrame("MainB", 222, 270, 62, 22)
     Ui_PadEdit(g_mbDelayHwnd, 4, 3)
 
-    Ui_AddSectionHeader("MainB", 16, 278, 268, "ACTIONS", "7AA2F7")
+    Ui_AddSectionHeader("MainB", 16, 306, 268, "ACTIONS", "7AA2F7")
     Gui, MainB:Font, s9 Bold cWhite, Segoe UI
-    Gui, MainB:Add, Button, x16 y300 w268 h28 Default gOnRefreshPlan vuiBtnRefresh BackgroundTrans, Refresh && Plan
-    Gui, MainB:Add, Button, x16 y334 w268 h28 gOnStart vuiBtnStart BackgroundTrans, Start
-    Gui, MainB:Add, Button, x16 y368 w130 h26 Disabled gOnPause vuiBtnPause BackgroundTrans, Pause
-    Gui, MainB:Add, Button, x154 y368 w130 h26 Disabled gOnStop vuiBtnStop BackgroundTrans, Stop
+    Gui, MainB:Add, Button, x16 y328 w268 h28 Default gOnRefreshPlan vuiBtnRefresh BackgroundTrans, Refresh && Plan
+    Gui, MainB:Add, Button, x16 y362 w268 h28 gOnStart vuiBtnStart BackgroundTrans, Start
+    Gui, MainB:Add, Button, x16 y396 w130 h26 Disabled gOnPause vuiBtnPause BackgroundTrans, Pause
+    Gui, MainB:Add, Button, x154 y396 w130 h26 Disabled gOnStop vuiBtnStop BackgroundTrans, Stop
 
-    Ui_AddSectionHeader("MainB", 16, 412, 268, "SKELETONS", "E5C07B")
+    Ui_AddSectionHeader("MainB", 16, 440, 268, "SKELETONS", "E5C07B")
     Gui, MainB:Font, s8 Norm c9AA0A6, Segoe UI
-    Gui, MainB:Add, Text, x16 y430 w268 +0x80 c9AA0A6 vuiSkelSummary, Checking skeletons...
+    Gui, MainB:Add, Text, x16 y458 w268 +0x80 c9AA0A6 vuiSkelSummary, Checking skeletons...
     Gui, MainB:Font, s9 Norm cWhite, Segoe UI
-    Gui, MainB:Add, Button, x16 y450 w268 h26 gOnCaptureSkeleton vuiBtnCapture BackgroundTrans, Capture Skeleton
+    Gui, MainB:Add, Button, x16 y478 w268 h26 gOnCaptureSkeleton vuiBtnCapture BackgroundTrans, Capture Skeleton
 
     ; === Vertical Divider ===
-    Gui, MainB:Add, Progress, x298 y16 w1 h490 Background22262E c22262E, 100
+    Gui, MainB:Add, Progress, x298 y16 w1 h518 Background22262E c22262E, 100
 
     ; === Right Column (x312, w652): Header, Summary Chips, Session/Plan ListView ===
     Gui, MainB:Font, s12 Bold cWhite, Segoe UI
@@ -487,14 +510,14 @@ BuildGui() {
     Gui, MainB:Add, Text, x312 y145 w652 +0x80 c9AA0A6 vuiHintText, Click "Refresh & Plan" to read live RAM status and build a minimal run plan.
 
     Gui, MainB:Font, s9 Norm cE8E8E8, Segoe UI
-    Gui, MainB:Add, ListView, x312 y164 w652 h340 -Multi +AltSubmit -LV0x10 +0x8 +NoSortHdr -E0x200 +Border Background15171B cE8E8E8 +Hwndg_mbLVHwnd vuiLV, #|Cat|Diff|Battle|Skeleton|Tasks Covered
+    Gui, MainB:Add, ListView, x312 y164 w652 h368 -Multi +AltSubmit -LV0x10 +0x8 +NoSortHdr -E0x200 +Border Background15171B cE8E8E8 +Hwndg_mbLVHwnd vuiLV, #|Cat|Diff|Battle|Skeleton|Tasks Covered
 
     ; === Bottom Action Bar ===
-    Gui, MainB:Add, Progress, x16 y516 w948 h1 Background22262E c22262E, 100
+    Gui, MainB:Add, Progress, x16 y544 w948 h1 Background22262E c22262E, 100
     Gui, MainB:Font, s9 Norm c9AA0A6, Segoe UI
-    Gui, MainB:Add, Text, x16 y531 w844 +0x80 c9AA0A6 vuiStatus, Ready.
+    Gui, MainB:Add, Text, x16 y559 w844 +0x80 c9AA0A6 vuiStatus, Ready.
     Gui, MainB:Font, s9 Norm cWhite, Segoe UI
-    Gui, MainB:Add, Button, x878 y526 w86 h28 gMainBGuiClose vuiBtnClose BackgroundTrans, Close
+    Gui, MainB:Add, Button, x878 y554 w86 h28 gMainBGuiClose vuiBtnClose BackgroundTrans, Close
 
     ; Apply PTCGPB dark theme & semantic button accents
     Ui_ApplyDarkTheme("MainB")
@@ -515,7 +538,7 @@ BuildGui() {
     Ui_SetButtonAccent("MainB", "uiBtnStart",   0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
     Ui_SetButtonAccent("MainB", "uiBtnStop",    0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
 
-    Gui, MainB:Show, w980 h566
+    Gui, MainB:Show, w980 h594
 
     Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
     Ui_LockListViewHeader(g_mbLVHwnd)
@@ -528,6 +551,15 @@ BuildGui() {
     } else {
         UpdateSummaryChips(0, 0, 0, false)
     }
+}
+
+GetAutoClaimGiftEvery() {
+    global uiAutoClaimEveryEdit, g_AutoClaimGiftEvery
+    val := Trim(uiAutoClaimEveryEdit)
+    if (val = "" || !RegExMatch(val, "^\d+$") || (val + 0) <= 0)
+        return (g_AutoClaimGiftEvery + 0 >= 1) ? (g_AutoClaimGiftEvery + 0) : 100
+    g_AutoClaimGiftEvery := val + 0
+    return g_AutoClaimGiftEvery
 }
 
 GetFarmTargetWins() {
@@ -620,6 +652,7 @@ LoadFarmHistory(evKey, instName) {
     IniRead, sessions, %iniPath%, %evSec%, sessions, 0
     IniRead, lifeWins, %iniPath%, %lifeSec%, wins, 0
     IniRead, lifeDust, %iniPath%, %lifeSec%, dust, 0
+    IniRead, winsSinceGift, %iniPath%, %evSec%, winsSinceGift, 0
     return {evKey: evKey
         , inst: instName
         , wins: wins + 0
@@ -627,8 +660,18 @@ LoadFarmHistory(evKey, instName) {
         , dust: dust + 0.0
         , totalSec: totalSec + 0.0
         , sessions: sessions + 0
+        , winsSinceGift: winsSinceGift + 0
         , lifeWins: lifeWins + 0
         , lifeDust: lifeDust + 0.0}
+}
+
+ResetFarmWinsSinceGift(farmCfg, instName) {
+    global g_DataDir
+    FileCreateDir, %g_DataDir%
+    evKey := MB_GetFarmEventKey(farmCfg)
+    iniPath := MB_HistoryFilePath()
+    evSec := "Event_" . MB_SanitizeIniKey(evKey) . "__" . MB_SanitizeIniKey(instName)
+    IniWrite, 0, %iniPath%, %evSec%, winsSinceGift
 }
 
 RecordFarmHistoryWin(farmCfg, instName, runSec, isFirstWinInSession := false) {
@@ -636,6 +679,7 @@ RecordFarmHistoryWin(farmCfg, instName, runSec, isFirstWinInSession := false) {
     evKey := MB_GetFarmEventKey(farmCfg)
     h := LoadFarmHistory(evKey, instName)
     h.wins += 1
+    h.winsSinceGift += 1
     h.totalSec := Round(h.totalSec + runSec, 1)
     if (isFirstWinInSession)
         h.sessions += 1
@@ -651,6 +695,7 @@ RecordFarmHistoryWin(farmCfg, instName, runSec, isFirstWinInSession := false) {
     evSec := "Event_" . MB_SanitizeIniKey(evKey) . "__" . MB_SanitizeIniKey(instName)
     lifeSec := "Lifetime__" . MB_SanitizeIniKey(instName)
     IniWrite, % h.wins, %iniPath%, %evSec%, wins
+    IniWrite, % h.winsSinceGift, %iniPath%, %evSec%, winsSinceGift
     IniWrite, % Format("{:.2f}", h.promos), %iniPath%, %evSec%, promos
     IniWrite, % Format("{:.2f}", h.dust), %iniPath%, %evSec%, dust
     IniWrite, % Format("{:.1f}", h.totalSec), %iniPath%, %evSec%, totalSec
@@ -668,8 +713,8 @@ RecordFarmHistoryWin(farmCfg, instName, runSec, isFirstWinInSession := false) {
 }
 
 SyncModeUiState() {
-    global g_RunMode, g_Running, g_FarmInfinite
-    global g_mbFarmTargetFrame, g_mbHdrSummary, g_mbHdrRuns
+    global g_RunMode, g_Running, g_FarmInfinite, g_AutoClaimGifts
+    global g_mbFarmTargetFrame, g_mbAutoClaimFrame, g_mbHdrSummary, g_mbHdrRuns
     if (g_RunMode = "farm") {
         GuiControl, MainB:Hide, uiChkStepUp
         GuiControl, MainB:Hide, uiChkRandom
@@ -677,15 +722,26 @@ SyncModeUiState() {
         GuiControl, MainB:Show, uiFarmTargetLbl
         GuiControl, MainB:Show, uiFarmTargetEdit
         Ui_SetHwndsVisible("MainB", g_mbFarmTargetFrame, true)
+        GuiControl, MainB:Show, uiChkAutoClaimGifts
+        GuiControl, MainB:Show, uiAutoClaimEveryEdit
+        GuiControl, MainB:Show, uiAutoClaimUnitLbl
+        Ui_SetHwndsVisible("MainB", g_mbAutoClaimFrame, true)
         if (!g_Running) {
             GuiControl, MainB:Enable, uiChkInfinite
             if (g_FarmInfinite)
                 GuiControl, MainB:Disable, uiFarmTargetEdit
             else
                 GuiControl, MainB:Enable, uiFarmTargetEdit
+            GuiControl, MainB:Enable, uiChkAutoClaimGifts
+            if (g_AutoClaimGifts)
+                GuiControl, MainB:Enable, uiAutoClaimEveryEdit
+            else
+                GuiControl, MainB:Disable, uiAutoClaimEveryEdit
         } else {
             GuiControl, MainB:Disable, uiChkInfinite
             GuiControl, MainB:Disable, uiFarmTargetEdit
+            GuiControl, MainB:Disable, uiChkAutoClaimGifts
+            GuiControl, MainB:Disable, uiAutoClaimEveryEdit
         }
         if (IsObject(g_mbHdrSummary) && g_mbHdrSummary.txt)
             GuiControl, MainB:, % g_mbHdrSummary.txt, FARM SUMMARY
@@ -699,6 +755,10 @@ SyncModeUiState() {
         GuiControl, MainB:Hide, uiFarmTargetLbl
         GuiControl, MainB:Hide, uiFarmTargetEdit
         Ui_SetHwndsVisible("MainB", g_mbFarmTargetFrame, false)
+        GuiControl, MainB:Hide, uiChkAutoClaimGifts
+        GuiControl, MainB:Hide, uiAutoClaimEveryEdit
+        GuiControl, MainB:Hide, uiAutoClaimUnitLbl
+        Ui_SetHwndsVisible("MainB", g_mbAutoClaimFrame, false)
         GuiControl, MainB:Show, uiChkStepUp
         GuiControl, MainB:Show, uiChkRandom
         if (!g_Running) {
@@ -1624,6 +1684,26 @@ OnSpeed3xChanged:
         MB_RefreshFarmHudMetrics()
     }
     SetStatus(g_EnableSpeed3x ? "3x speed enabled (Ctrl+3)." : "3x speed disabled (1x).", "9AA0A6")
+return
+
+OnAutoClaimGiftsChanged:
+    Gui, MainB:Submit, NoHide
+    g_AutoClaimGifts := (uiChkAutoClaimGifts ? true : false)
+    if (!g_AutoClaimGifts)
+        GuiControl, MainB:Disable, uiAutoClaimEveryEdit
+    else if (!g_Running)
+        GuiControl, MainB:Enable, uiAutoClaimEveryEdit
+    SaveToolPrefs()
+    SetStatus(g_AutoClaimGifts ? ("Auto-claim Gifts enabled (startup + every " . GetAutoClaimGiftEvery() . " wins).") : "Auto-claim Gifts disabled.", "9AA0A6")
+return
+
+OnAutoClaimEveryChanged:
+    Gui, MainB:Submit, NoHide
+    val := Trim(uiAutoClaimEveryEdit)
+    if (RegExMatch(val, "^\d+$") && (val + 0) >= 1) {
+        g_AutoClaimGiftEvery := val + 0
+        SaveToolPrefs()
+    }
 return
 
 OnFilterChanged:
@@ -3771,12 +3851,411 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     return true
 }
 
+;===============================================================================
+; Gift Box auto-claim (RAM inbox check + OCR/pixel fallback + bot restart skip)
+;===============================================================================
+
+MB_ReadPresentsRam(serial) {
+    res := {ok: false, hasClaimable: false, packCount: 0, packTotal: 0, otherClaimable: 0
+        , maxPerPackId: 0, missingPackId: false, totalClaimable: 0, singleBatch: false
+        , moreLikely: false, partial: false}
+    cmd := "if [ -x /data/ptcgp/ptcgpb ]; then "
+        . "rm -f /data/local/tmp/mb_presents.json; "
+        . "/data/ptcgp/ptcgpb --present --json --out /data/local/tmp/mb_presents.json >/dev/null 2>&1; "
+        . "rc=$?; [ $rc -eq 0 ] && cat /data/local/tmp/mb_presents.json 2>/dev/null; "
+        . "rm -f /data/local/tmp/mb_presents.json; "
+        . "else echo __NO_HELPER__; fi"
+    r := AdbShell(serial, cmd)
+    raw := Trim(StrReplace(r.stdout, "`r"), "`n`t ")
+    if (raw = "" || InStr(raw, "__NO_HELPER__") || !InStr(raw, """presents"""))
+        return res
+
+    distinctIds := {}
+    perPackId := {}
+    if (RegExMatch(raw, """items""\s*:\s*\[([^\]]*)\]", itemsArr)) {
+        pos := 1
+        while (p := RegExMatch(itemsArr1, "\{([^\}]*)\}", objM, pos)) {
+            body := objM1
+            isEmpty := (RegExMatch(body, """empty""\s*:\s*true") > 0)
+            if (!isEmpty) {
+                k := "", idVal := "", amtVal := 1
+                if (RegExMatch(body, """kind""\s*:\s*""([^""]*)""", km))
+                    k := km1
+                if (RegExMatch(body, """id""\s*:\s*""([^""]*)""", im))
+                    idVal := im1
+                if (RegExMatch(body, """amount""\s*:\s*(-?\d+)", am) && (am1 + 0) > 0)
+                    amtVal := am1 + 0
+                if (k = "pack") {
+                    res.packCount++
+                    res.packTotal += amtVal
+                    if (idVal != "") {
+                        if (!distinctIds.HasKey(idVal)) {
+                            distinctIds[idVal] := true
+                            perPackId[idVal] := amtVal
+                        } else {
+                            perPackId[idVal] += amtVal
+                        }
+                        if (perPackId[idVal] > res.maxPerPackId)
+                            res.maxPerPackId := perPackId[idVal]
+                    } else {
+                        res.missingPackId := true
+                    }
+                } else if (k != "" && k != "theme_deck_recipe") {
+                    res.otherClaimable++
+                }
+            }
+            pos := p + StrLen(objM)
+        }
+    } else if (RegExMatch(raw, """presents""\s*:\s*\[([^\]]*)\]", pArr)) {
+        pos := 1
+        while (p := RegExMatch(pArr1, """([^""]*)""", pM, pos)) {
+            k := pM1
+            if (k = "pack") {
+                res.packCount++
+                res.packTotal++
+                res.missingPackId := true
+            } else if (k != "" && k != "theme_deck_recipe") {
+                res.otherClaimable++
+            }
+            pos := p + StrLen(pM)
+        }
+    }
+
+    res.partial := (RegExMatch(raw, """partial""\s*:\s*true") > 0)
+    res.totalClaimable := res.packCount + res.otherClaimable
+    res.hasClaimable := (res.partial || res.totalClaimable > 0)
+    withinCaps := res.missingPackId ? (res.packTotal <= 10) : (res.maxPerPackId <= 10 && res.packTotal <= 20)
+    res.singleBatch := (!res.partial && res.packTotal >= 1 && withinCaps && res.totalClaimable <= 100)
+    res.moreLikely := (res.hasClaimable && !res.singleBatch)
+    res.ok := true
+    return res
+}
+
+MB_HasWhiteBottomNav(pBmp) {
+    if (!pBmp)
+        return false
+    if (!DevRgb(pBmp, 120, 935, r1, g1, b1) || !DevRgb(pBmp, 420, 935, r2, g2, b2))
+        return false
+    return (r1 > 225 && g1 > 225 && b1 > 225 && r2 > 225 && g2 > 225 && b2 > 225)
+}
+
+MB_IsHomeScreen(shotPath, pBmp) {
+    if (!pBmp || !MB_HasWhiteBottomNav(pBmp))
+        return false
+    if (IsPrepScreenOpen(pBmp) || IsCategoryLobby(pBmp) || IsSoloHub(shotPath, pBmp))
+        return false
+    words := RapidOcr_CropAndRun(shotPath, 30, 660, 480, 190)
+    if (!IsObject(words) || words.Length() = 0)
+        return false
+    txt := ""
+    for _, w in words
+        txt .= w.text . " "
+    norm := SB_NormOcrText(txt)
+    return HasAnyKeyword(norm, ["shop", "negozio", "boutique", "laden", "tienda", "missions", "missioni", "wonder pick", "pesca", "social", "cards", "carte", "battle", "lotta"])
+}
+
+MB_IsGiftScreenVisible(shotPath) {
+    words := RapidOcr_CropAndRun(shotPath, 120, 30, 300, 95)
+    if (!IsObject(words) || words.Length() = 0)
+        return false
+    txt := ""
+    for _, w in words
+        txt .= w.text . " "
+    norm := SB_NormOcrText(txt)
+    return HasAnyKeyword(norm, ["gifts", "gift", "regali", "geschenke", "cadeaux", "regalos", "present"])
+}
+
+MB_GiftHasActiveClaimAll(shotPath, pBmp) {
+    if (!pBmp)
+        return false
+    cyanHits := 0
+    Loop, 3 {
+        y := 748 + (A_Index - 1) * 13
+        Loop, 6 {
+            x := 345 + (A_Index - 1) * 24
+            if (DevRgb(pBmp, x, y, r, g, b) && SB_IsCyanBlue(r, g, b))
+                cyanHits++
+        }
+    }
+    if (cyanHits < 4)
+        return false
+    words := RapidOcr_CropAndRun(shotPath, 40, 280, 460, 300)
+    if (IsObject(words) && words.Length() > 0) {
+        txt := ""
+        for _, w in words
+            txt .= w.text . " "
+        norm := SB_NormOcrText(txt)
+        if (HasAnyKeyword(norm, ["no claimable", "no gifts", "nessun"]))
+            return false
+    }
+    return true
+}
+
+MB_IsGiftReceivedPopup(shotPath) {
+    words := RapidOcr_CropAndRun(shotPath, 60, 200, 420, 220)
+    if (!IsObject(words) || words.Length() = 0)
+        return false
+    txt := ""
+    for _, w in words
+        txt .= w.text . " "
+    norm := SB_NormOcrText(txt)
+    return HasAnyKeyword(norm, ["received", "ricevut", "erhalten", "recu", "recibido", "obtained"])
+}
+
+MB_NavigateToHome(serial, timeoutMs := 40000) {
+    global g_DataDir, g_EnableSpeed3x, g_TargetInstance
+    shot := g_DataDir . "\_gift_screen.png"
+    deadline := A_TickCount + timeoutMs
+    nextTap := 0
+    tapStep := 0
+    while (A_TickCount <= deadline) {
+        if (!WaitPausedOrStop())
+            return false
+        if (!GrabDeviceShot(serial, shot)) {
+            Sleep, 250
+            continue
+        }
+        pBmp := LoadShotBmp(shot)
+        if (!pBmp) {
+            Sleep, 250
+            continue
+        }
+        if (MB_IsHomeScreen(shot, pBmp)) {
+            Gdip_DisposeImage(pBmp)
+            return true
+        }
+        prep := IsPrepScreenOpen(pBmp)
+        lobby := IsCategoryLobby(pBmp)
+        hub := IsSoloHub(shot, pBmp)
+        hasNav := MB_HasWhiteBottomNav(pBmp)
+        Gdip_DisposeImage(pBmp)
+        if (A_TickCount >= nextTap) {
+            if (prep) {
+                Tap(serial, 270, 912)
+                nextTap := A_TickCount + 1000
+            } else if (lobby || hub) {
+                Tap(serial, 65, 925)
+                nextTap := A_TickCount + 1100
+            } else if (hasNav) {
+                if (MB_IsGiftScreenVisible(shot))
+                    AdbShell(serial, "input keyevent 111")
+                else
+                    Tap(serial, 65, 925)
+                nextTap := A_TickCount + 1100
+            } else {
+                tapStep++
+                m := Mod(tapStep, 3)
+                if (m = 1)
+                    Tap(serial, 270, 800)
+                else if (m = 2)
+                    Tap(serial, 270, 865)
+                else
+                    AdbShell(serial, "input keyevent 111")
+                if (g_EnableSpeed3x && tapStep = 3)
+                    MB_SetGameSpeed(g_TargetInstance, 3)
+                nextTap := A_TickCount + 1200
+            }
+        }
+        Sleep, 250
+    }
+    return false
+}
+
+MB_RestartAppToHome(serial, timeoutMs := 50000) {
+    global g_Pkg, g_EnableSpeed3x, g_TargetInstance
+    cmd := "am force-stop " . g_Pkg
+        . "; i=0; while [ $i -lt 40 ] && pidof " . g_Pkg . " >/dev/null 2>&1; do (sleep 0.1 2>/dev/null || sleep 1); i=$((i+1)); done"
+        . "; am start -n " . g_Pkg . "/com.unity3d.player.UnityPlayerActivity >/dev/null 2>&1"
+    AdbShell(serial, cmd)
+    Sleep, 1500
+    launchTick := A_TickCount
+    while ((A_TickCount - launchTick) < 2500) {
+        if (!WaitPausedOrStop())
+            return false
+        Sleep, 200
+    }
+    if (g_EnableSpeed3x)
+        MB_SetGameSpeed(g_TargetInstance, 3)
+    return MB_NavigateToHome(serial, timeoutMs)
+}
+
+MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg := "") {
+    global g_DataDir, g_StopRequested
+    outBatches := 0
+    errMsg := ""
+    maxBatches := 30
+    shot := g_DataDir . "\_gift_screen.png"
+
+    Loop, %maxBatches% {
+        batchIdx := A_Index
+        if (!WaitPausedOrStop() || g_StopRequested)
+            return false
+        prefix := isStartup ? "Startup check | " : ""
+        MB_UpdateOverlay("Claiming Gift Box", prefix . "Batch #" . batchIdx, "7AA2F7")
+        SetStatus("Gift Box: " . prefix . "opening batch #" . batchIdx . "...", "7AA2F7")
+
+        if (!MB_NavigateToHome(serial, 40000)) {
+            errMsg := "Could not navigate to Home for Gift Box."
+            return false
+        }
+
+        ; Tap Gift Box icon on Home (top-right)
+        Tap(serial, 471, 104)
+        Sleep, 700
+        openDeadline := A_TickCount + 10000
+        onGifts := false
+        pi := ""
+        while (A_TickCount <= openDeadline) {
+            if (!WaitPausedOrStop() || g_StopRequested)
+                return false
+            pi := MB_ReadPresentsRam(serial)
+            if (IsObject(pi) && pi.ok) {
+                onGifts := true
+                break
+            }
+            if (GrabDeviceShot(serial, shot) && MB_IsGiftScreenVisible(shot)) {
+                onGifts := true
+                break
+            }
+            Sleep, 350
+        }
+        if (!onGifts) {
+            errMsg := "Gift Box screen did not open."
+            return false
+        }
+
+        Sleep, 700
+        if (!IsObject(pi) || !pi.ok) {
+            Loop, 3 {
+                pi := MB_ReadPresentsRam(serial)
+                if (IsObject(pi) && pi.ok)
+                    break
+                Sleep, 250
+            }
+        }
+
+        hasClaimable := false
+        hasPacks := true
+        moreLikely := true
+        if (IsObject(pi) && pi.ok) {
+            hasClaimable := pi.hasClaimable
+            hasPacks := (pi.packTotal > 0 || pi.partial)
+            moreLikely := pi.moreLikely
+            if (hasClaimable) {
+                cntLbl := (pi.packTotal > 0 ? (pi.packTotal . (pi.partial ? "+" : "") . " packs") : (pi.otherClaimable . " item(s)"))
+                MB_UpdateOverlay("Claiming Gift Box", "Batch #" . batchIdx . " | " . cntLbl, "7AA2F7")
+            }
+        } else if (GrabDeviceShot(serial, shot)) {
+            pBmp := LoadShotBmp(shot)
+            if (pBmp) {
+                hasClaimable := MB_GiftHasActiveClaimAll(shot, pBmp)
+                Gdip_DisposeImage(pBmp)
+            }
+        }
+
+        if (!hasClaimable) {
+            AdbShell(serial, "input keyevent 111")
+            Sleep, 500
+            return true
+        }
+
+        ; Tap Claim All inside Gift Box
+        Tap(serial, 405, 761)
+        claimTick := A_TickCount
+        claimDeadline := claimTick + 18000
+        retapped := false
+        nonPackDone := false
+        leftGifts := false
+        while (A_TickCount <= claimDeadline) {
+            if (!WaitPausedOrStop() || g_StopRequested)
+                return false
+            Sleep, 450
+            if (!GrabDeviceShot(serial, shot))
+                continue
+            pBmp := LoadShotBmp(shot)
+            if (!pBmp)
+                continue
+            isHome := MB_IsHomeScreen(shot, pBmp)
+            activeBtn := MB_GiftHasActiveClaimAll(shot, pBmp)
+            Gdip_DisposeImage(pBmp)
+
+            if (MB_IsGiftReceivedPopup(shot)) {
+                AdbShell(serial, "input keyevent 111")
+                Sleep, 900
+                if (!hasPacks) {
+                    rePi := MB_ReadPresentsRam(serial)
+                    if (IsObject(rePi) && rePi.ok && !rePi.hasClaimable) {
+                        nonPackDone := true
+                        break
+                    }
+                    if (GrabDeviceShot(serial, shot)) {
+                        pChk := LoadShotBmp(shot)
+                        if (pChk) {
+                            stillActive := MB_GiftHasActiveClaimAll(shot, pChk)
+                            Gdip_DisposeImage(pChk)
+                            if (!stillActive) {
+                                nonPackDone := true
+                                break
+                            }
+                        }
+                    }
+                }
+                continue
+            }
+
+            isGift := MB_IsGiftScreenVisible(shot)
+            if (!isGift && !isHome) {
+                leftGifts := true
+                break
+            }
+
+            if (isGift && !activeBtn) {
+                nonPackDone := true
+                break
+            }
+
+            if (!retapped && isGift && (A_TickCount - claimTick) >= 4000) {
+                Tap(serial, 405, 761)
+                retapped := true
+            }
+        }
+
+        if (nonPackDone) {
+            outBatches++
+            AdbShell(serial, "input keyevent 111")
+            Sleep, 500
+            return true
+        }
+
+        if (leftGifts) {
+            ; Wait briefly so server commits ClaimPresentBox before force-stop fast-skip
+            Sleep, 1500
+            outBatches++
+            MB_UpdateOverlay("Gift batch #" . outBatches . " claimed", "Restarting app (bot fast-skip)", "4ADE80")
+            if (!MB_RestartAppToHome(serial, 50000)) {
+                errMsg := "App restart after gift claim timed out."
+                return false
+            }
+            if (IsObject(pi) && pi.ok && !moreLikely)
+                return true
+            continue
+        }
+
+        ; No transition observed after Claim All
+        errMsg := "Gift Box Claim All did not trigger a claim response."
+        AdbShell(serial, "input keyevent 111")
+        Sleep, 500
+        return false
+    }
+    return true
+}
+
 RunExpertRandomFarm() {
     global g_TargetSerial, g_TargetInstance, g_PlanFingerprint, g_FarmConfig
     global g_Running, g_Paused, g_StopRequested, g_StopAfterRun, g_PrefsPath, g_Pkg
     global g_FarmWins, g_FarmTargetWins, g_FarmStartTick, g_FarmTotalSec, g_FarmRowColors
     global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_mbHudDeckLabel, g_FarmEventHist
-    global g_LastPushedHex, g_EnableSpeed3x
+    global g_LastPushedHex, g_EnableSpeed3x, g_AutoClaimGifts, g_FarmWinsSinceGift
     global uiChkOwned, uiDelayEdit
 
     Gui, MainB:Submit, NoHide
@@ -3831,6 +4310,7 @@ RunExpertRandomFarm() {
     g_LastPushedHex := ""
 
     g_FarmEventHist := LoadFarmHistory(MB_GetFarmEventKey(g_FarmConfig), g_TargetInstance)
+    g_FarmWinsSinceGift := IsObject(g_FarmEventHist) ? g_FarmEventHist.winsSinceGift : 0
     MB_UptimeStart(IsObject(g_FarmEventHist) ? g_FarmEventHist.totalSec : 0)
     Gui, MainB:Default
     LV_Delete()
@@ -3851,6 +4331,8 @@ RunExpertRandomFarm() {
     GuiControl, MainB:Disable, uiChkInfinite
     GuiControl, MainB:Disable, uiChkOwned
     GuiControl, MainB:Disable, uiChkSpeed3x
+    GuiControl, MainB:Disable, uiChkAutoClaimGifts
+    GuiControl, MainB:Disable, uiAutoClaimEveryEdit
     GuiControl, MainB:Disable, uiDelayEdit
     GuiControl, MainB:Disable, uiFarmTargetEdit
     GuiControl, MainB:Enable, uiBtnPause
@@ -3872,6 +4354,23 @@ RunExpertRandomFarm() {
     lastErr := ""
 
     try {
+        if (g_AutoClaimGifts && WaitPausedOrStop() && !g_StopRequested) {
+            UpdateFarmLiveRow("GIFT", g_FarmConfig.title, g_FarmConfig.skelName, "Checking Gift Box...", 0x7AA2F7)
+            startupBatches := 0
+            giftErr := ""
+            MB_DrainGiftBox(g_TargetSerial, true, startupBatches, giftErr)
+            if (startupBatches > 0) {
+                g_FarmWinsSinceGift := 0
+                ResetFarmWinsSinceGift(g_FarmConfig, g_TargetInstance)
+                AppendFarmEventRow("GIFT", g_FarmConfig.title, g_FarmConfig.skelName, "Startup drain: claimed " . startupBatches . " batch(es)", 0x4ADE80)
+            }
+            if (giftErr != "" && !g_StopRequested) {
+                AppendFarmEventRow("GIFT", g_FarmConfig.title, g_FarmConfig.skelName, "Warning: " . giftErr, 0xE5C07B)
+            }
+            inLobby := false
+            landedInPrep := false
+            g_FarmCachedTapY := 0
+        }
         while (WaitPausedOrStop() && !g_StopAfterRun && (targetWins = 0 || g_FarmWins < targetWins)) {
             runStartTick := A_TickCount
             targetLabel := (targetWins > 0) ? ((g_FarmWins + 1) . "/" . targetWins) : ("#" . (g_FarmWins + 1))
@@ -3968,6 +4467,7 @@ RunExpertRandomFarm() {
             g_FarmWins++
             runSec := Round((A_TickCount - runStartTick) / 1000.0, 1)
             g_FarmEventHist := RecordFarmHistoryWin(g_FarmConfig, g_TargetInstance, runSec, (g_FarmWins = 1))
+            g_FarmWinsSinceGift := IsObject(g_FarmEventHist) ? g_FarmEventHist.winsSinceGift : (g_FarmWinsSinceGift + 1)
             g_FarmTotalSec += runSec
             g_FarmAvgSec := Round(g_FarmTotalSec / g_FarmWins, 1)
             elapsedHr := Max(0.001, MB_GetSessionUptimeSec() / 3600.0)
@@ -3982,6 +4482,22 @@ RunExpertRandomFarm() {
             UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, targetWins, g_FarmAvgSec, g_FarmRph)
             MB_UpdateOverlay("Last win: " . Round(runSec) . "s", g_mbHudDeckLabel, "4ADE80")
             MB_RefreshFarmHudMetrics()
+
+            claimEvery := GetAutoClaimGiftEvery()
+            if (g_AutoClaimGifts && !g_StopAfterRun && !g_StopRequested && (targetWins = 0 || g_FarmWins < targetWins) && g_FarmWinsSinceGift >= claimEvery) {
+                midBatches := 0
+                giftErr := ""
+                MB_DrainGiftBox(g_TargetSerial, false, midBatches, giftErr)
+                g_FarmWinsSinceGift := 0
+                ResetFarmWinsSinceGift(g_FarmConfig, g_TargetInstance)
+                if (midBatches > 0)
+                    AppendFarmEventRow("GIFT", g_FarmConfig.title, g_FarmConfig.skelName, "Auto-claimed " . midBatches . " batch(es) at win #" . g_FarmWins, 0x4ADE80)
+                if (giftErr != "" && !g_StopRequested)
+                    AppendFarmEventRow("GIFT", g_FarmConfig.title, g_FarmConfig.skelName, "Warning: " . giftErr, 0xE5C07B)
+                inLobby := false
+                landedInPrep := false
+                g_FarmCachedTapY := 0
+            }
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
@@ -4096,6 +4612,8 @@ OnStart:
     GuiControl, MainB:Disable, uiChkInfinite
     GuiControl, MainB:Disable, uiChkOwned
     GuiControl, MainB:Disable, uiChkSpeed3x
+    GuiControl, MainB:Disable, uiChkAutoClaimGifts
+    GuiControl, MainB:Disable, uiAutoClaimEveryEdit
     GuiControl, MainB:Disable, uiDelayEdit
     GuiControl, MainB:Disable, uiFarmTargetEdit
     GuiControl, MainB:Enable, uiBtnPause
