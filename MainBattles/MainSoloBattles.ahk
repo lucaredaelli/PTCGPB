@@ -440,9 +440,9 @@ BuildGui() {
     Gui, MainB:Add, Checkbox, x16 y138 w122 h20 %chkInf% gOnInfiniteChanged vuiChkInfinite, Infinite wins
     Gui, MainB:Add, Text, x144 y140 w70 Right +0x80 c9AA0A6 vuiFarmTargetLbl, Target
     disTgt := g_FarmInfinite ? "Disabled" : ""
-    Gui, MainB:Add, Edit, x222 y136 w62 h22 -E0x200 Number Right %disTgt% +Hwndg_mbFarmTargetHwnd Background15171B cWhite vuiFarmTargetEdit, %g_FarmTargetWins%
+    Gui, MainB:Add, Edit, x222 y136 w62 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 Number Center %disTgt% +Hwndg_mbFarmTargetHwnd Background15171B cWhite vuiFarmTargetEdit, %g_FarmTargetWins%
     g_mbFarmTargetFrame := Ui_AddInputFrame("MainB", 222, 136, 62, 22)
-    Ui_PadEdit(g_mbFarmTargetHwnd, 6, 3)
+    Ui_PadEdit(g_mbFarmTargetHwnd, 4, 3)
 
     Ui_AddSectionHeader("MainB", 16, 178, 268, "SAFETY && TIMING", "4ADE80")
     Gui, MainB:Font, s9 Norm cE8E8E8, Segoe UI
@@ -451,9 +451,9 @@ BuildGui() {
     Gui, MainB:Add, Checkbox, x16 y218 w268 h20 %chk3x% gOnSpeed3xChanged vuiChkSpeed3x, Enable 3x speed (Ctrl+3)
     Gui, MainB:Add, Text, x16 y246 w196 +0x80 cE8E8E8, Delay between runs (s)
     initDelay := (g_RunMode = "farm") ? "1" : "5"
-    Gui, MainB:Add, Edit, x222 y242 w62 h22 -E0x200 Number Right +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, %initDelay%
+    Gui, MainB:Add, Edit, x222 y242 w62 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 Number Center +Hwndg_mbDelayHwnd Background15171B cWhite vuiDelayEdit, %initDelay%
     Ui_AddInputFrame("MainB", 222, 242, 62, 22)
-    Ui_PadEdit(g_mbDelayHwnd, 6, 3)
+    Ui_PadEdit(g_mbDelayHwnd, 4, 3)
 
     Ui_AddSectionHeader("MainB", 16, 278, 268, "ACTIONS", "7AA2F7")
     Gui, MainB:Font, s9 Bold cWhite, Segoe UI
@@ -511,11 +511,6 @@ BuildGui() {
         SendMessage, 0x1701, 2, 0, , ahk_id %g_mbModeDDLHwnd%
         SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbModeDDLHwnd%
     }
-    padPx := Round(6 * dpiScale)
-    if (g_mbDelayHwnd)
-        SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbDelayHwnd%
-    if (g_mbFarmTargetHwnd)
-        SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbFarmTargetHwnd%
     Ui_SetButtonAccent("MainB", "uiBtnRefresh", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
     Ui_SetButtonAccent("MainB", "uiBtnStart",   0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
     Ui_SetButtonAccent("MainB", "uiBtnStop",    0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
