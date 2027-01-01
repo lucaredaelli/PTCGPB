@@ -3968,27 +3968,28 @@ MB_IsGiftScreenVisible(shotPath) {
 MB_GiftHasActiveClaimAll(shotPath, pBmp) {
     if (!pBmp)
         return false
-    cyanHits := 0
-    Loop, 3 {
-        y := 748 + (A_Index - 1) * 13
-        Loop, 6 {
-            x := 345 + (A_Index - 1) * 24
-            if (DevRgb(pBmp, x, y, r, g, b) && SB_IsCyanBlue(r, g, b))
-                cyanHits++
-        }
-    }
-    if (cyanHits < 4)
-        return false
-    words := RapidOcr_CropAndRun(shotPath, 40, 280, 460, 300)
+    words := RapidOcr_CropAndRun(shotPath, 40, 260, 460, 340)
     if (IsObject(words) && words.Length() > 0) {
         txt := ""
         for _, w in words
             txt .= w.text . " "
         norm := SB_NormOcrText(txt)
-        if (HasAnyKeyword(norm, ["no claimable", "no gifts", "nessun"]))
+        if (HasAnyKeyword(norm, ["noclaimable", "nogifts", "nessun", "keine", "aucun", "sinobjetos"]))
             return false
     }
-    return true
+    haloHits := 0
+    for _, y in [728, 781] {
+        for _, x in [360, 390, 420, 450, 480, 505] {
+            if (DevRgb(pBmp, x, y, r, g, b) && r >= 115 && r <= 170 && g >= 140 && g <= 190 && b >= 170 && b <= 215 && (b - r) >= 25)
+                haloHits++
+        }
+    }
+    whiteHits := 0
+    for _, x in [355, 385, 455, 485] {
+        if (DevRgb(pBmp, x, 755, r, g, b) && r > 220 && g > 220 && b > 220)
+            whiteHits++
+    }
+    return (haloHits >= 6 && whiteHits >= 3)
 }
 
 MB_IsGiftReceivedPopup(shotPath) {
@@ -4002,10 +4003,22 @@ MB_IsGiftReceivedPopup(shotPath) {
     return HasAnyKeyword(norm, ["received", "ricevut", "erhalten", "recu", "recibido", "obtained"])
 }
 
-MB_NavigateToHome(serial, timeoutMs := 40000) {
+MB_IsPackTraceScreen(shotPath) {
+    words := RapidOcr_CropAndRun(shotPath, 80, 190, 380, 130)
+    if (!IsObject(words) || words.Length() = 0)
+        return false
+    txt := ""
+    for _, w in words
+        txt .= w.text . " "
+    norm := SB_NormOcrText(txt)
+    return HasAnyKeyword(norm, ["traceline", "linetoopen", "trace", "traccia", "ligne", "linie", "linea"])
+}
+
+MB_NavigateToHome(serial, timeoutMs := 40000, allowRestart := true) {
     global g_DataDir, g_EnableSpeed3x, g_TargetInstance
     shot := g_DataDir . "\_gift_screen.png"
-    deadline := A_TickCount + timeoutMs
+    startTick := A_TickCount
+    deadline := startTick + timeoutMs
     nextTap := 0
     tapStep := 0
     while (A_TickCount <= deadline) {
@@ -4029,6 +4042,12 @@ MB_NavigateToHome(serial, timeoutMs := 40000) {
         hub := IsSoloHub(shot, pBmp)
         hasNav := MB_HasWhiteBottomNav(pBmp)
         Gdip_DisposeImage(pBmp)
+        if (!hasNav && !prep && !lobby && !hub) {
+            if (allowRestart && MB_IsPackTraceScreen(shot))
+                return MB_RestartAppToHome(serial, 50000)
+            if (allowRestart && (A_TickCount - startTick) >= 15000)
+                return MB_RestartAppToHome(serial, 50000)
+        }
         if (A_TickCount >= nextTap) {
             if (prep) {
                 Tap(serial, 270, 912)
@@ -4051,7 +4070,7 @@ MB_NavigateToHome(serial, timeoutMs := 40000) {
                     Tap(serial, 270, 865)
                 else
                     AdbShell(serial, "input keyevent 111")
-                if (g_EnableSpeed3x && tapStep = 3)
+                if (g_EnableSpeed3x && (tapStep = 3 || tapStep = 8))
                     MB_SetGameSpeed(g_TargetInstance, 3)
                 nextTap := A_TickCount + 1200
             }
@@ -4076,14 +4095,14 @@ MB_RestartAppToHome(serial, timeoutMs := 50000) {
     }
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
-    return MB_NavigateToHome(serial, timeoutMs)
+    return MB_NavigateToHome(serial, timeoutMs, false)
 }
 
 MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg := "") {
     global g_DataDir, g_StopRequested
     outBatches := 0
     errMsg := ""
-    maxBatches := 30
+    maxBatches := 50
     shot := g_DataDir . "\_gift_screen.png"
 
     Loop, %maxBatches% {
@@ -4094,30 +4113,36 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
         MB_UpdateOverlay("Claiming Gift Box", prefix . "Batch #" . batchIdx, "7AA2F7")
         SetStatus("Gift Box: " . prefix . "opening batch #" . batchIdx . "...", "7AA2F7")
 
-        if (!MB_NavigateToHome(serial, 40000)) {
+        if (!MB_NavigateToHome(serial, 40000, true)) {
             errMsg := "Could not navigate to Home for Gift Box."
             return false
         }
 
-        ; Tap Gift Box icon on Home (top-right)
-        Tap(serial, 471, 104)
-        Sleep, 700
-        openDeadline := A_TickCount + 10000
+        ; Tap Gift Box icon on Home (top-right) until Gifts screen is visible
+        openDeadline := A_TickCount + 12000
+        nextOpenTap := 0
         onGifts := false
-        pi := ""
         while (A_TickCount <= openDeadline) {
             if (!WaitPausedOrStop() || g_StopRequested)
                 return false
-            pi := MB_ReadPresentsRam(serial)
-            if (IsObject(pi) && pi.ok) {
-                onGifts := true
-                break
+            if (GrabDeviceShot(serial, shot)) {
+                pBmp := LoadShotBmp(shot)
+                onHome := false
+                if (pBmp) {
+                    onHome := MB_IsHomeScreen(shot, pBmp)
+                    Gdip_DisposeImage(pBmp)
+                }
+                if (onHome) {
+                    if (A_TickCount >= nextOpenTap) {
+                        Tap(serial, 471, 104)
+                        nextOpenTap := A_TickCount + 2200
+                    }
+                } else if (MB_IsGiftScreenVisible(shot)) {
+                    onGifts := true
+                    break
+                }
             }
-            if (GrabDeviceShot(serial, shot) && MB_IsGiftScreenVisible(shot)) {
-                onGifts := true
-                break
-            }
-            Sleep, 350
+            Sleep, 300
         }
         if (!onGifts) {
             errMsg := "Gift Box screen did not open."
@@ -4125,13 +4150,12 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
         }
 
         Sleep, 700
-        if (!IsObject(pi) || !pi.ok) {
-            Loop, 3 {
-                pi := MB_ReadPresentsRam(serial)
-                if (IsObject(pi) && pi.ok)
-                    break
-                Sleep, 250
-            }
+        pi := ""
+        Loop, 4 {
+            pi := MB_ReadPresentsRam(serial)
+            if (IsObject(pi) && pi.ok)
+                break
+            Sleep, 300
         }
 
         hasClaimable := false
@@ -4162,8 +4186,9 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
         ; Tap Claim All inside Gift Box
         Tap(serial, 405, 761)
         claimTick := A_TickCount
-        claimDeadline := claimTick + 18000
+        claimDeadline := claimTick + 20000
         retapped := false
+        sawReceivedPopup := false
         nonPackDone := false
         leftGifts := false
         while (A_TickCount <= claimDeadline) {
@@ -4172,6 +4197,10 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
             Sleep, 450
             if (!GrabDeviceShot(serial, shot))
                 continue
+            if (MB_IsPackTraceScreen(shot)) {
+                leftGifts := true
+                break
+            }
             pBmp := LoadShotBmp(shot)
             if (!pBmp)
                 continue
@@ -4182,6 +4211,7 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
             if (MB_IsGiftReceivedPopup(shot)) {
                 AdbShell(serial, "input keyevent 111")
                 Sleep, 900
+                sawReceivedPopup := true
                 if (!hasPacks) {
                     rePi := MB_ReadPresentsRam(serial)
                     if (IsObject(rePi) && rePi.ok && !rePi.hasClaimable) {
@@ -4209,12 +4239,12 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
                 break
             }
 
-            if (isGift && !activeBtn) {
+            if (!hasPacks && (sawReceivedPopup || (A_TickCount - claimTick) >= 2500) && isGift && !activeBtn) {
                 nonPackDone := true
                 break
             }
 
-            if (!retapped && isGift && (A_TickCount - claimTick) >= 4000) {
+            if (!retapped && isGift && (A_TickCount - claimTick) >= 4500) {
                 Tap(serial, 405, 761)
                 retapped := true
             }
@@ -4229,7 +4259,7 @@ MB_DrainGiftBox(serial, isStartup := false, ByRef outBatches := 0, ByRef errMsg 
 
         if (leftGifts) {
             ; Wait briefly so server commits ClaimPresentBox before force-stop fast-skip
-            Sleep, 1500
+            Sleep, 1200
             outBatches++
             MB_UpdateOverlay("Gift batch #" . outBatches . " claimed", "Restarting app (bot fast-skip)", "4ADE80")
             if (!MB_RestartAppToHome(serial, 50000)) {
