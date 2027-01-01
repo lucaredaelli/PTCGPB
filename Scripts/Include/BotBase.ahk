@@ -212,7 +212,7 @@ Loop {
         y4 := y + 529
         buttonWidth := 50
 
-        Gui, 1:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
+        Gui, 1:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale +HwndhToolbarGui
         Gui, 1:Default
         Gui, 1:Margin, 0, 0
         Gui, 1:Color, 0B0C0E, 15171B
@@ -228,9 +228,7 @@ Loop {
         g_HelpTT["ToolbarBtnDev"] := "Toggle Dev Mode tools (Shift+F8)"
         Ui_ApplyDarkTheme("1")
         Ui_SetButtonAccent("1", "ToolbarBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
-        DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1  ; HWND_BOTTOM
-            , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
-        Gui, 1:Show, NoActivate x%x4% y%y4% w275 h30
+        ShowOwnedGuiAtOwnerZ("1", hToolbarGui, OwnerWND, x4, y4, 275, 30)
         RestoreMuMuCoverWindow(windowCoverHwnd, session.get("winTitle"))
         break
     }

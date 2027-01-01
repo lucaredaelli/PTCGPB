@@ -122,7 +122,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             if (OwnerWND && Width > 0) {
                 Gui, %GuiName%:+Owner%OwnerWND%
                 ownerHwnds[GuiName] := OwnerWND
-                Gui, %GuiName%:Show, NoActivate x%X% y%Y% w%guiWidth% h%guiheight%
+                ShowOwnedGuiAtOwnerZ(GuiName, hGui, OwnerWND, X, Y, guiWidth, guiheight)
             }
             SetTimer, % timerReposition, 2000
         }
@@ -159,7 +159,7 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
                     Gui, %GuiName%:+Owner%OwnerWND%
                     ownerHwnds[GuiName] := OwnerWND
                 }
-                Gui, %GuiName%:Show, NoActivate x%showX% y%showY% w%guiWidth% h%guiheight%
+                ShowOwnedGuiAtOwnerZ(GuiName, gHwnd, OwnerWND, showX, showY, guiWidth, guiheight)
             }
         }
 
@@ -210,6 +210,27 @@ Cockpit_WriteLiveMetrics(message, guiName := "") {
     }
 }
 
+ShowOwnedGuiAtOwnerZ(guiName, guiHwnd, ownerHwnd, x, y, w := 0, h := 0) {
+    if (!guiHwnd || !ownerHwnd)
+        return
+    if (DllCall("IsIconic", "Ptr", ownerHwnd))
+        return
+    if (!DllCall("IsWindowVisible", "Ptr", guiHwnd)) {
+        if (w > 0 && h > 0)
+            Gui, %guiName%:Show, Hide x%x% y%y% w%w% h%h%
+        else
+            Gui, %guiName%:Show, Hide x%x% y%y%
+    }
+    insertAfter := DllCall("GetWindow", "Ptr", ownerHwnd, "UInt", 3, "Ptr") ; GW_HWNDPREV
+    while (insertAfter = guiHwnd)
+        insertAfter := DllCall("GetWindow", "Ptr", insertAfter, "UInt", 3, "Ptr")
+    flags := 0x0250 ; SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+    if (w <= 0 || h <= 0)
+        flags |= 0x0001 ; SWP_NOSIZE
+    DllCall("SetWindowPos", "Ptr", guiHwnd, "Ptr", insertAfter
+        , "Int", x, "Int", y, "Int", w, "Int", h, "UInt", flags)
+}
+
 SetReposition(){
     global session
     static lastOwnerHwnd := 0
@@ -253,7 +274,7 @@ SetReposition(){
         if (ownerChanged)
             Gui, %GuiName%:+Owner%instanceHwnd%
         if (!isVis) {
-            Gui, %GuiName%:Show, NoActivate x%baseX% y%statusY%
+            ShowOwnedGuiAtOwnerZ(GuiName, CurrentHwnd, instanceHwnd, baseX, statusY)
         } else if (CurX != baseX || CurY != statusY) {
             DllCall("SetWindowPos", "Ptr", CurrentHwnd, "Ptr", 0
                 , "Int", baseX, "Int", statusY, "Int", 0, "Int", 0, "UInt", 0x0015) ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
@@ -269,7 +290,7 @@ SetReposition(){
             if (ownerChanged)
                 Gui, %subName%:+Owner%instanceHwnd%
             if (!isVis) {
-                Gui, %subName%:Show, NoActivate x%baseX% y%metricsY%
+                ShowOwnedGuiAtOwnerZ(subName, subHwnd, instanceHwnd, baseX, metricsY)
             } else if (sCurX != baseX || sCurY != metricsY) {
                 DllCall("SetWindowPos", "Ptr", subHwnd, "Ptr", 0
                     , "Int", baseX, "Int", metricsY, "Int", 0, "Int", 0, "UInt", 0x0015) ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
@@ -283,7 +304,7 @@ SetReposition(){
             tbHwnd := WinExist()
             if (tbHwnd && !DllCall("IsWindowVisible", "Ptr", tbHwnd)) {
                 Gui, %tbName%:+Owner%instanceHwnd%
-                Gui, %tbName%:Show, NoActivate x%baseX% y%tbY%
+                ShowOwnedGuiAtOwnerZ(tbName, tbHwnd, instanceHwnd, baseX, tbY)
             }
         }
     }

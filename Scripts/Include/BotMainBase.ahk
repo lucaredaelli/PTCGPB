@@ -111,7 +111,7 @@ Loop {
         y4 := y + 529
         buttonWidth := 45
 
-        Gui, ToolBar:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
+        Gui, ToolBar:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale +HwndhMainToolbarGui
         Gui, ToolBar:Default
         Gui, ToolBar:Margin, 0, 0
         Gui, ToolBar:Color, 0B0C0E, 15171B
@@ -132,9 +132,7 @@ Loop {
         Ui_SetButtonAccent("ToolBar", "ToolbarBtnGpTest", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
         Ui_SetButtonAccent("ToolBar", "ToolbarBtnImport", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
         Ui_SetButtonAccent("ToolBar", "ToolbarBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
-        DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1  ; HWND_BOTTOM
-            , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
-        Gui, ToolBar:Show, NoActivate x%x4% y%y4% w275 h30
+        ShowOwnedGuiAtOwnerZ("ToolBar", hMainToolbarGui, OwnerWND, x4, y4, 275, 30)
         UpdateGPTestButtonLabel()
         RestoreMuMuCoverWindow(windowCoverHwnd, session.get("winTitle"))
         break
