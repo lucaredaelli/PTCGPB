@@ -767,17 +767,6 @@ MB_GetMuMuTopHwnd(instName) {
     return hwnd
 }
 
-MB_BoostMuMuPriority(instName, priority := "A") {
-    topHwnd := MB_GetMuMuTopHwnd(instName)
-    if (!topHwnd)
-        return false
-    WinGet, pid, PID, ahk_id %topHwnd%
-    if (!pid)
-        return false
-    Process, Priority, %pid%, %priority%
-    return (ErrorLevel != 0)
-}
-
 MB_GetMuMuRenderHwnd(instName) {
     topHwnd := MB_GetMuMuTopHwnd(instName)
     if (!topHwnd || DllCall("IsIconic", "Ptr", topHwnd))
@@ -3872,7 +3861,6 @@ RunExpertRandomFarm() {
     MB_UpdateOverlay("Starting farm", g_mbHudDeckLabel, "4ADE80")
     MB_RefreshFarmHudMetrics()
     MB_SyncHudButtons()
-    MB_BoostMuMuPriority(g_TargetInstance, "A")
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
 
@@ -4121,7 +4109,6 @@ OnStart:
             , {label: "PACE", sub: "", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
             , {label: "ETA", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]})
     MB_SyncHudButtons()
-    MB_BoostMuMuPriority(g_TargetInstance, "A")
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
 
