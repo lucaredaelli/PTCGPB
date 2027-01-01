@@ -46,6 +46,7 @@ global g_FarmInfinite := true
 global g_FarmConfig := ""
 global g_FarmWins := 0, g_FarmTargetWins := 50, g_FarmStartTick := 0, g_FarmTotalSec := 0
 global g_FarmAvgSec := 0, g_FarmRph := 0
+global g_FarmEventHist := ""
 global g_FarmRowColors := {}
 global g_FarmCachedTapY := 0
 global g_mbHudDeckLabel := ""
@@ -54,8 +55,8 @@ global g_mbToolbarHwnd := 0, g_mbToolbarOwner := 0
 global g_HudBtnPauseHwnd := 0, g_HudBtnStopHwnd := 0, g_HudBtnSpeedHwnd := 0, g_HudBtnGuiHwnd := 0
 global g_mbOverlayHwnd := 0, g_mbOverlayOwner := 0
 global g_mbOverlayDotHwnd := 0, g_mbOverlayLine1Hwnd := 0, g_mbOverlayLine2Hwnd := 0
-global g_mbMetricsHwnd := 0, g_mbMetricsOwner := 0, g_mbMetricsLine1Hwnd := 0, g_mbMetricsLine2Hwnd := 0
-global g_mbMetricsLastL1 := "", g_mbMetricsLastL2 := ""
+global g_mbMetricsHwnd := 0, g_mbMetricsOwner := 0, g_mbMetricsCanvasHwnd := 0
+global g_mbMetricsData := ""
 global g_mbOverlayVisible := false, g_mbOverlayLastDot := "", g_mbOverlayLastL1 := "", g_mbOverlayLastL2 := ""
 global g_mbOverlayLastX := -99999, g_mbOverlayLastY := -99999, g_mbOverlayLastW := 0
 
@@ -153,7 +154,7 @@ CurrentPlanFingerprint() {
 
 InvalidatePlan(reason := "") {
     global g_PlanRuns, g_PlanFingerprint, g_HasPlan, g_LastTotalRuns, g_LastUncoveredCnt, g_LastOwnedCnt
-    global g_FarmConfig, g_FarmRowColors, g_RunMode, g_FarmAvgSec, g_FarmRph
+    global g_FarmConfig, g_FarmRowColors, g_RunMode, g_FarmAvgSec, g_FarmRph, g_FarmEventHist
     g_PlanRuns := []
     g_PlanFingerprint := ""
     g_HasPlan := false
@@ -163,6 +164,7 @@ InvalidatePlan(reason := "") {
     g_FarmConfig := ""
     g_FarmAvgSec := 0
     g_FarmRph := 0
+    g_FarmEventHist := ""
     g_FarmRowColors := {}
     Gui, MainB:Default
     LV_Delete()
@@ -588,6 +590,84 @@ FormatDurationCompact(sec) {
     return h . "h " . m . "m"
 }
 
+MB_GetFarmEventKey(farmCfg) {
+    if (!IsObject(farmCfg))
+        return ""
+    if (farmCfg.campaignId != "")
+        return farmCfg.campaignId
+    if (farmCfg.dropItem != "")
+        return farmCfg.dropItem
+    return farmCfg.battleId
+}
+
+MB_SanitizeIniKey(raw) {
+    s := RegExReplace(Trim(raw), "[^A-Za-z0-9_\-]", "_")
+    return (s != "") ? s : "default"
+}
+
+MB_HistoryFilePath() {
+    global g_DataDir
+    return g_DataDir . "\farm_history.ini"
+}
+
+LoadFarmHistory(evKey, instName) {
+    iniPath := MB_HistoryFilePath()
+    evSec := "Event_" . MB_SanitizeIniKey(evKey) . "__" . MB_SanitizeIniKey(instName)
+    lifeSec := "Lifetime__" . MB_SanitizeIniKey(instName)
+    IniRead, wins, %iniPath%, %evSec%, wins, 0
+    IniRead, promos, %iniPath%, %evSec%, promos, 0
+    IniRead, dust, %iniPath%, %evSec%, dust, 0
+    IniRead, totalSec, %iniPath%, %evSec%, totalSec, 0
+    IniRead, sessions, %iniPath%, %evSec%, sessions, 0
+    IniRead, lifeWins, %iniPath%, %lifeSec%, wins, 0
+    IniRead, lifeDust, %iniPath%, %lifeSec%, dust, 0
+    return {evKey: evKey
+        , inst: instName
+        , wins: wins + 0
+        , promos: promos + 0.0
+        , dust: dust + 0.0
+        , totalSec: totalSec + 0.0
+        , sessions: sessions + 0
+        , lifeWins: lifeWins + 0
+        , lifeDust: lifeDust + 0.0}
+}
+
+RecordFarmHistoryWin(farmCfg, instName, runSec, isFirstWinInSession := false) {
+    global g_DataDir
+    evKey := MB_GetFarmEventKey(farmCfg)
+    h := LoadFarmHistory(evKey, instName)
+    h.wins += 1
+    h.totalSec := Round(h.totalSec + runSec, 1)
+    if (isFirstWinInSession)
+        h.sessions += 1
+    addPromos := (IsObject(farmCfg) && farmCfg.campaignActive) ? (farmCfg.dropPct / 100.0) : 0.0
+    addDust := (IsObject(farmCfg) && farmCfg.campaignActive) ? CalcPromoDustEV(farmCfg.dropPct) : 0.0
+    h.promos := Round(h.promos + addPromos, 2)
+    h.dust := Round(h.dust + addDust, 2)
+    h.lifeWins += 1
+    h.lifeDust := Round(h.lifeDust + addDust, 2)
+    FileCreateDir, %g_DataDir%
+    FormatTime, utcNow, %A_NowUTC%, yyyy-MM-dd HH:mm:ss
+    iniPath := MB_HistoryFilePath()
+    evSec := "Event_" . MB_SanitizeIniKey(evKey) . "__" . MB_SanitizeIniKey(instName)
+    lifeSec := "Lifetime__" . MB_SanitizeIniKey(instName)
+    IniWrite, % h.wins, %iniPath%, %evSec%, wins
+    IniWrite, % Format("{:.2f}", h.promos), %iniPath%, %evSec%, promos
+    IniWrite, % Format("{:.2f}", h.dust), %iniPath%, %evSec%, dust
+    IniWrite, % Format("{:.1f}", h.totalSec), %iniPath%, %evSec%, totalSec
+    IniWrite, % h.sessions, %iniPath%, %evSec%, sessions
+    if (IsObject(farmCfg)) {
+        IniWrite, % farmCfg.battleId, %iniPath%, %evSec%, battleId
+        IniWrite, % farmCfg.dropItem, %iniPath%, %evSec%, dropItem
+        IniWrite, % farmCfg.campaignClose, %iniPath%, %evSec%, campaignClose
+    }
+    IniWrite, %utcNow%, %iniPath%, %evSec%, lastUpdated
+    IniWrite, % h.lifeWins, %iniPath%, %lifeSec%, wins
+    IniWrite, % Format("{:.2f}", h.lifeDust), %iniPath%, %lifeSec%, dust
+    IniWrite, %utcNow%, %iniPath%, %lifeSec%, lastUpdated
+    return h
+}
+
 SyncModeUiState() {
     global g_RunMode, g_Running, g_FarmInfinite
     global g_mbFarmTargetFrame, g_mbHdrSummary, g_mbHdrRuns
@@ -741,8 +821,8 @@ MB_ShowOwnedAtOwnerZ(guiName, guiHwnd, ownerHwnd, x, y, w := 0, h := 0) {
 MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     global g_mbToolbarHwnd, g_mbToolbarOwner, g_HudBtnPauseHwnd, g_HudBtnStopHwnd, g_HudBtnSpeedHwnd, g_HudBtnGuiHwnd
     global g_mbOverlayHwnd, g_mbOverlayOwner, g_mbOverlayDotHwnd, g_mbOverlayLine1Hwnd, g_mbOverlayLine2Hwnd
-    global g_mbMetricsHwnd, g_mbMetricsOwner, g_mbMetricsLine1Hwnd, g_mbMetricsLine2Hwnd
-    global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2, g_mbMetricsLastL1, g_mbMetricsLastL2
+    global g_mbMetricsHwnd, g_mbMetricsOwner, g_mbMetricsCanvasHwnd
+    global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2
     global g_mbOverlayLastX, g_mbOverlayLastY, g_mbOverlayLastW
     global HudBtnPause, HudBtnStop, HudBtnSpeed, HudBtnGui
 
@@ -790,18 +870,17 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     Gui, MainBOverlay:Font, s8 Norm c9AA0A6, Segoe UI
     Gui, MainBOverlay:Add, Text, x20 y20 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine2Hwnd,
 
-    ; Tier 3: Metrics & Shinedust Forecast Bar (h=44)
-    mTxtW := ovW - 16
+    ; Tier 3: Double-Buffered GDI+ KPI Cards & Event History Strip (h=76)
     Gui, MainBMetrics:Destroy
     Gui, MainBMetrics:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbMetricsHwnd
     Gui, MainBMetrics:Margin, 0, 0
-    Gui, MainBMetrics:Color, 111318
-    Gui, MainBMetrics:Add, Progress, x0 y0 w%ovW% h1 Background22262E c22262E Disabled, 100
-    Gui, MainBMetrics:Add, Progress, x0 y43 w%ovW% h1 Background22262E c22262E Disabled, 100
-    Gui, MainBMetrics:Font, s8 Bold cE7ECEF, Segoe UI
-    Gui, MainBMetrics:Add, Text, x8 y5 w%mTxtW% h16 +0x80 BackgroundTrans +Hwndg_mbMetricsLine1Hwnd,
-    Gui, MainBMetrics:Font, s8 Norm cB8C4D0, Segoe UI
-    Gui, MainBMetrics:Add, Text, x8 y23 w%mTxtW% h16 +0x80 BackgroundTrans +Hwndg_mbMetricsLine2Hwnd,
+    Gui, MainBMetrics:Color, 0B0C0E
+    Gui, MainBMetrics:Add, Text, x0 y0 w%ovW% h76 +Hwndg_mbMetricsCanvasHwnd
+    hCanvas := Ui_NormalizeHwnd(g_mbMetricsCanvasHwnd)
+    if (hCanvas) {
+        g_mbMetricsCanvasHwnd := hCanvas
+        DllCall("comctl32\SetWindowSubclass", "Ptr", hCanvas, "Ptr", MB_GetMetricsCanvasCb(), "UPtr", 7, "UPtr", 0)
+    }
 
     g_mbToolbarOwner := 0
     g_mbOverlayOwner := 0
@@ -809,12 +888,210 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     g_mbOverlayLastDot := dotHex
     g_mbOverlayLastL1 := ""
     g_mbOverlayLastL2 := ""
-    g_mbMetricsLastL1 := ""
-    g_mbMetricsLastL2 := ""
     g_mbOverlayLastX := -99999
     g_mbOverlayLastY := -99999
     g_mbOverlayLastW := ovW
     MB_SyncHudButtons()
+}
+
+MB_CreateHudFont(pxH, isBold := false) {
+    weight := isBold ? 700 : 400
+    return DllCall("CreateFontW", "Int", -pxH, "Int", 0, "Int", 0, "Int", 0, "Int", weight, "UInt", 0, "UInt", 0, "UInt", 0, "UInt", 1, "UInt", 0, "UInt", 0, "UInt", 5, "UInt", 0, "WStr", "Segoe UI", "Ptr")
+}
+
+MB_GetMetricsCanvasCb() {
+    static cb := 0
+    if (!cb)
+        cb := RegisterCallback("MB_MetricsCanvasProc", "", 6)
+    return cb
+}
+
+MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
+    global g_mbMetricsData
+    Critical
+
+    if (uMsg = 0x14) { ; WM_ERASEBKGND
+        return 1
+    } else if (uMsg = 0x0F) { ; WM_PAINT
+        VarSetCapacity(ps, (A_PtrSize = 8) ? 72 : 64, 0)
+        hdc := DllCall("BeginPaint", "Ptr", hWnd, "Ptr", &ps, "Ptr")
+        if (hdc) {
+            VarSetCapacity(rc, 16, 0)
+            DllCall("GetClientRect", "Ptr", hWnd, "Ptr", &rc)
+            cw := NumGet(rc, 8, "Int")
+            ch := NumGet(rc, 12, "Int")
+            if (cw > 0 && ch > 0) {
+                memDC := DllCall("CreateCompatibleDC", "Ptr", hdc, "Ptr")
+                hBmp := DllCall("CreateCompatibleBitmap", "Ptr", hdc, "Int", cw, "Int", ch, "Ptr")
+                oldBmp := (memDC && hBmp) ? DllCall("SelectObject", "Ptr", memDC, "Ptr", hBmp, "Ptr") : 0
+                dDC := (memDC && hBmp) ? memDC : hdc
+
+                ; Base background #0B0C0E (0x0E0C0B BGR) + top/bottom 1px dividers #22262E (0x2E2622 BGR)
+                DllCall("FillRect", "Ptr", dDC, "Ptr", &rc, "Ptr", Ui_GetCachedBrush(0x0E0C0B))
+                VarSetCapacity(rcLine, 16, 0)
+                NumPut(0, rcLine, 0, "Int"), NumPut(0, rcLine, 4, "Int"), NumPut(cw, rcLine, 8, "Int"), NumPut(1, rcLine, 12, "Int")
+                DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x2E2622))
+                NumPut(ch - 1, rcLine, 4, "Int"), NumPut(ch, rcLine, 12, "Int")
+                DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x2E2622))
+
+                padX := 5
+                gap := 4
+                cardY := 5
+                cardH := 38
+                footY := 47
+                footH := 24
+
+                if (Ui_EnsureGdiplus()) {
+                    DllCall("gdiplus\GdipCreateFromHDC", "Ptr", dDC, "Ptr*", pG)
+                    if (pG) {
+                        DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", pG, "Int", 4)
+                        DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", pG, "Int", 4)
+                        cardW := (cw - padX * 2 - gap * 2) / 3.0
+                        Loop, 3 {
+                            cx := padX + (A_Index - 1) * (cardW + gap)
+                            Ui_GdipFillRoundedRect(pG, cx, cardY, cardW, cardH, 5.0, 0xFF14171F, 0xFF232836, 1.0)
+                        }
+                        footW := cw - padX * 2
+                        Ui_GdipFillRoundedRect(pG, padX, footY, footW, footH, 5.0, 0xFF11141C, 0xFF202533, 1.0)
+
+                        if (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.footer) && g_mbMetricsData.footer.badge != "") {
+                            ft := g_mbMetricsData.footer
+                            bBg := ft.badgeBg ? ft.badgeBg : 0xFF1E1B2E
+                            bBd := ft.badgeBorder ? ft.badgeBorder : 0xFF473A6B
+                            Ui_GdipFillRoundedRect(pG, padX + 5, footY + 4, 42, 16, 3.0, bBg, bBd, 1.0)
+                        }
+                        DllCall("gdiplus\GdipDeleteGraphics", "Ptr", pG)
+                    }
+                }
+
+                if (IsObject(g_mbMetricsData)) {
+                    fLbl := MB_CreateHudFont(10, true)
+                    fSub := MB_CreateHudFont(10, false)
+                    fVal := MB_CreateHudFont(14, true)
+                    fFoot := MB_CreateHudFont(11, true)
+                    oldFont := DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
+                    prevBk := DllCall("SetBkMode", "Ptr", dDC, "Int", 1)
+                    VarSetCapacity(rcT, 16, 0)
+
+                    if (IsObject(g_mbMetricsData.cards)) {
+                        cardW := (cw - padX * 2 - gap * 2) / 3.0
+                        for idx, c in g_mbMetricsData.cards {
+                            if (idx > 3)
+                                break
+                            xL := Round(padX + (idx - 1) * (cardW + gap)) + 7
+                            xR := Round(padX + (idx - 1) * (cardW + gap) + cardW) - 7
+                            if (xR <= xL)
+                                continue
+
+                            ; Label (top-left)
+                            if (fLbl)
+                                DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", 0x8A7F74)
+                            NumPut(xL, rcT, 0, "Int"), NumPut(cardY + 4, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(cardY + 16, rcT, 12, "Int")
+                            if (c.label != "")
+                                DllCall("DrawTextW", "Ptr", dDC, "WStr", c.label, "Int", StrLen(c.label), "Ptr", &rcT, "UInt", 0x8824)
+
+                            ; Sub (top-right)
+                            if (c.sub != "") {
+                                if (fSub)
+                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", fSub, "Ptr")
+                                subCol := (c.subCol != "") ? c.subCol : Ui_RgbToBgr(0x9AA4B4)
+                                DllCall("SetTextColor", "Ptr", dDC, "UInt", subCol)
+                                DllCall("DrawTextW", "Ptr", dDC, "WStr", c.sub, "Int", StrLen(c.sub), "Ptr", &rcT, "UInt", 0x0826)
+                            }
+
+                            ; Value (bottom-left)
+                            if (c.val != "") {
+                                if (fVal)
+                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", fVal, "Ptr")
+                                valCol := (c.valCol != "") ? c.valCol : Ui_RgbToBgr(0xE7ECEF)
+                                DllCall("SetTextColor", "Ptr", dDC, "UInt", valCol)
+                                NumPut(xL, rcT, 0, "Int"), NumPut(cardY + 16, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(cardY + 35, rcT, 12, "Int")
+                                DllCall("DrawTextW", "Ptr", dDC, "WStr", c.val, "Int", StrLen(c.val), "Ptr", &rcT, "UInt", 0x8824)
+                            }
+                        }
+                    }
+
+                    if (IsObject(g_mbMetricsData.footer)) {
+                        ft := g_mbMetricsData.footer
+                        textLeft := padX + 8
+                        if (ft.badge != "") {
+                            if (fLbl)
+                                DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
+                            bFg := (ft.badgeFg != "") ? ft.badgeFg : Ui_RgbToBgr(0xD8B4FE)
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", bFg)
+                            NumPut(padX + 5, rcT, 0, "Int"), NumPut(footY + 4, rcT, 4, "Int"), NumPut(padX + 47, rcT, 8, "Int"), NumPut(footY + 20, rcT, 12, "Int")
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.badge, "Int", StrLen(ft.badge), "Ptr", &rcT, "UInt", 0x0825)
+                            textLeft := padX + 53
+                        }
+
+                        if (fFoot)
+                            DllCall("SelectObject", "Ptr", dDC, "Ptr", fFoot, "Ptr")
+
+                        rightCursor := cw - padX - 6
+                        if (ft.right2Txt != "") {
+                            VarSetCapacity(rcM, 16, 0)
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.right2Txt, "Int", StrLen(ft.right2Txt), "Ptr", &rcM, "UInt", 0x0C20)
+                            w2 := NumGet(rcM, 8, "Int")
+                            r2Col := (ft.right2Col != "") ? ft.right2Col : Ui_RgbToBgr(0xC4B5FD)
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", r2Col)
+                            NumPut(rightCursor - w2 - 2, rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.right2Txt, "Int", StrLen(ft.right2Txt), "Ptr", &rcT, "UInt", 0x0826)
+                            rightCursor -= (w2 + 10)
+                        }
+
+                        if (ft.rightTxt != "") {
+                            VarSetCapacity(rcM1, 16, 0)
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.rightTxt, "Int", StrLen(ft.rightTxt), "Ptr", &rcM1, "UInt", 0x0C20)
+                            w1 := NumGet(rcM1, 8, "Int")
+                            r1Col := (ft.rightCol != "") ? ft.rightCol : Ui_RgbToBgr(0xE5C07B)
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", r1Col)
+                            NumPut(Max(textLeft, rightCursor - w1 - 2), rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.rightTxt, "Int", StrLen(ft.rightTxt), "Ptr", &rcT, "UInt", 0x0826)
+                            rightCursor := Max(textLeft, rightCursor - w1 - 8)
+                        }
+
+                        if (ft.leftTxt != "" && rightCursor > textLeft + 8) {
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", Ui_RgbToBgr(0xE7ECEF))
+                            NumPut(textLeft, rcT, 0, "Int"), NumPut(footY, rcT, 4, "Int"), NumPut(rightCursor, rcT, 8, "Int"), NumPut(footY + footH, rcT, 12, "Int")
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", ft.leftTxt, "Int", StrLen(ft.leftTxt), "Ptr", &rcT, "UInt", 0x8824)
+                        }
+                    }
+
+                    DllCall("SetBkMode", "Ptr", dDC, "Int", prevBk)
+                    if (oldFont)
+                        DllCall("SelectObject", "Ptr", dDC, "Ptr", oldFont, "Ptr")
+                    if (fLbl)
+                        DllCall("DeleteObject", "Ptr", fLbl)
+                    if (fSub)
+                        DllCall("DeleteObject", "Ptr", fSub)
+                    if (fVal)
+                        DllCall("DeleteObject", "Ptr", fVal)
+                    if (fFoot)
+                        DllCall("DeleteObject", "Ptr", fFoot)
+                }
+
+                if (memDC && hBmp) {
+                    DllCall("BitBlt", "Ptr", hdc, "Int", 0, "Int", 0, "Int", cw, "Int", ch, "Ptr", memDC, "Int", 0, "Int", 0, "UInt", 0x00CC0020)
+                    DllCall("SelectObject", "Ptr", memDC, "Ptr", oldBmp, "Ptr")
+                    DllCall("DeleteObject", "Ptr", hBmp)
+                    DllCall("DeleteDC", "Ptr", memDC)
+                }
+            }
+            DllCall("EndPaint", "Ptr", hWnd, "Ptr", &ps)
+        }
+        return 0
+    } else if (uMsg = 0x82) { ; WM_NCDESTROY
+        DllCall("comctl32\RemoveWindowSubclass", "Ptr", hWnd, "Ptr", MB_GetMetricsCanvasCb(), "UPtr", uIdSubclass)
+    }
+    return DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", uMsg, "UPtr", wParam, "Ptr", lParam, "Ptr")
+}
+
+MB_SetMetricsPanel(panelObj) {
+    global g_mbMetricsCanvasHwnd, g_mbMetricsData
+    g_mbMetricsData := panelObj
+    if (g_mbMetricsCanvasHwnd && DllCall("IsWindow", "Ptr", g_mbMetricsCanvasHwnd))
+        DllCall("InvalidateRect", "Ptr", g_mbMetricsCanvasHwnd, "Ptr", 0, "Int", 0)
 }
 
 MB_SyncHudButtons() {
@@ -857,7 +1134,7 @@ MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW) {
 
     tiers := [{name: "MainBToolbar", hwnd: g_mbToolbarHwnd, y: ovY, h: 30, ownKey: "g_mbToolbarOwner"}
         , {name: "MainBOverlay", hwnd: g_mbOverlayHwnd, y: ovY + 30, h: 38, ownKey: "g_mbOverlayOwner"}
-        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 44, ownKey: "g_mbMetricsOwner"}]
+        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 76, ownKey: "g_mbMetricsOwner"}]
 
     moved := (ovX != g_mbOverlayLastX || ovY != g_mbOverlayLastY)
     for _, t in tiers {
@@ -928,22 +1205,6 @@ MB_UpdateOverlay(line1, line2 := "", dotHex := "4ADE80") {
     if (!g_mbOverlayVisible) {
         g_mbOverlayVisible := true
         SetTimer, MB_OverlayRepositionTimer, 500
-    }
-}
-
-MB_UpdateMetrics(mLine1, mLine2 := "") {
-    global g_mbMetricsHwnd, g_mbMetricsLine1Hwnd, g_mbMetricsLine2Hwnd, g_mbMetricsLastL1, g_mbMetricsLastL2
-    if (!g_mbMetricsHwnd || !DllCall("IsWindow", "Ptr", g_mbMetricsHwnd))
-        return
-    c1 := Trim(RegExReplace(mLine1, "[\r\n\t]+", " "))
-    c2 := Trim(RegExReplace(mLine2, "[\r\n\t]+", " "))
-    if (c1 != g_mbMetricsLastL1) {
-        GuiControl, MainBMetrics:, %g_mbMetricsLine1Hwnd%, %c1%
-        g_mbMetricsLastL1 := c1
-    }
-    if (c2 != g_mbMetricsLastL2) {
-        GuiControl, MainBMetrics:, %g_mbMetricsLine2Hwnd%, %c2%
-        g_mbMetricsLastL2 := c2
     }
 }
 
@@ -1025,52 +1286,54 @@ OnHudShowGui:
 return
 
 MB_RefreshFarmHudMetrics() {
-    global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph
+    global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph, g_FarmEventHist
     if (!IsObject(g_FarmConfig)) {
-        MB_UpdateMetrics("0 wins", "No target loaded")
+        MB_SetMetricsPanel({cards: [{label: "WINS", sub: "", val: "0", valCol: Ui_RgbToBgr(0x4ADE80)}
+                , {label: "PACE", sub: "avg", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
+                , {label: "DUST", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]
+            , footer: {badge: "EVENT", badgeBg: 0xFF1E1B2E, badgeBorder: 0xFF473A6B, badgeFg: Ui_RgbToBgr(0xD8B4FE)
+                , leftTxt: "No target loaded", rightTxt: "", right2Txt: ""}})
         return
     }
     targetWins := GetFarmTargetWins()
-    winTxt := (targetWins > 0) ? (g_FarmWins . " / " . targetWins . " wins") : (g_FarmWins . " wins")
+    winVal := (targetWins > 0) ? (g_FarmWins . "/" . targetWins) : (g_FarmWins . "")
     campOn := g_FarmConfig.campaignActive
-    promos := campOn ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
     f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, campOn ? g_FarmConfig.dropPct : 0, targetWins)
-    evTxt := Format("{:.1f}", f.evPerPack)
 
-    if (g_FarmWins <= 0) {
-        m1 := winTxt . (campOn ? ("  |  " . g_FarmConfig.dropPct . "% Promo") : "  |  Campaign inactive")
-        if (campOn && targetWins > 0)
-            m2 := "Goal " . FormatDustCompact(f.targetTotal) . " dust  |  " . evTxt . "/pack"
-        else
-            m2 := campOn ? ("Dust EV " . evTxt . "/pack") : "Measuring pace"
-        MB_UpdateMetrics(m1, m2)
-        return
-    }
+    winSub := (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
+        ? ("ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec))
+        : (campOn ? (g_FarmConfig.dropPct . "%") : "OFF")
+    winSubCol := (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
+        ? Ui_RgbToBgr(0x9AA4B4)
+        : (campOn ? Ui_RgbToBgr(0x6CC644) : Ui_RgbToBgr(0xE06C75))
 
-    rphInt := Round(g_FarmRph)
-    avgInt := Round(g_FarmAvgSec)
+    paceVal := (g_FarmWins > 0) ? (Round(g_FarmRph) . "/h") : "--"
+    paceSub := (g_FarmWins > 0) ? (Round(g_FarmAvgSec) . "s") : "avg"
+
     if (campOn) {
-        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0) {
-            etaSec := (targetWins - g_FarmWins) * g_FarmAvgSec
-            m1 := winTxt . "  |  " . rphInt . "/h  |  ETA " . FormatDurationCompact(etaSec)
-            m2 := "Dust " . FormatDustCompact(f.earned) . " / " . FormatDustCompact(f.targetTotal) . "  |  " . avgInt . "s avg"
-        } else if (g_FarmConfig.dropPct >= 100) {
-            m1 := winTxt . "  |  " . avgInt . "s avg  |  " . rphInt . "/h"
-            m2 := "Dust " . FormatDustCompact(f.earned) . "  |  " . FormatDustCompact(f.perHour) . "/h"
-        } else {
-            m1 := winTxt . "  |  " . promos . " packs  |  " . rphInt . "/h"
-            m2 := "Dust " . FormatDustCompact(f.earned) . "  |  " . FormatDustCompact(f.perHour) . "/h  |  " . avgInt . "s avg"
-        }
+        dustVal := (g_FarmWins > 0) ? FormatDustCompact(f.earned) : Format("{:.1f}", f.evPerPack)
+        dustSub := (g_FarmWins > 0) ? (FormatDustCompact(f.perHour) . "/h") : "/pack"
+        dustCol := Ui_RgbToBgr(0xE5C07B)
     } else {
-        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0) {
-            m1 := winTxt . "  |  " . rphInt . "/h  |  ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
-            m2 := avgInt . "s avg  |  Campaign inactive"
-        } else {
-            m1 := winTxt . "  |  " . avgInt . "s avg  |  " . rphInt . "/h"
-            m2 := "Campaign inactive"
-        }
+        dustVal := "Off"
+        dustSub := "promo"
+        dustCol := Ui_RgbToBgr(0x9AA0A6)
     }
-    MB_UpdateMetrics(m1, m2)
+
+    evWins := IsObject(g_FarmEventHist) ? g_FarmEventHist.wins : g_FarmWins
+    evDust := IsObject(g_FarmEventHist) ? Round(g_FarmEventHist.dust) : (campOn ? f.earned : 0)
+    evPromos := IsObject(g_FarmEventHist) ? g_FarmEventHist.promos : (campOn ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0, 2) : 0)
+    evEx := Round(evPromos * 0.1266, 1)
+
+    MB_SetMetricsPanel({cards: [{label: "WINS", sub: winSub, subCol: winSubCol, val: winVal, valCol: Ui_RgbToBgr(0x4ADE80)}
+            , {label: "PACE", sub: paceSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: paceVal, valCol: Ui_RgbToBgr(0x7AA2F7)}
+            , {label: "DUST", sub: dustSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: dustVal, valCol: dustCol}]
+        , footer: {badge: "EVENT", badgeBg: 0xFF1E1B2E, badgeBorder: 0xFF473A6B, badgeFg: Ui_RgbToBgr(0xD8B4FE)
+            , leftTxt: FormatIntComma(evWins) . " wins"
+            , rightTxt: (campOn || evDust > 0) ? (FormatDustCompact(evDust) . " dust") : "No promo"
+            , rightCol: Ui_RgbToBgr(0xE5C07B)
+            , right2Txt: (evEx > 0) ? (Format("{:.1f}", evEx) . " ex") : ""
+            , right2Col: Ui_RgbToBgr(0xC4B5FD)}})
 }
 
 SetStatus(msg, colorHex := "9AA0A6") {
@@ -1150,7 +1413,7 @@ UpdateSummaryChips(totalRuns, uncCnt, ownedCnt, hasPlan) {
 }
 
 UpdateFarmSummaryChips(farmCfg, wins, targetWins, avgSec, rph) {
-    global g_mbChipsHwnd, g_TargetInstance, g_EnableSpeed3x
+    global g_mbChipsHwnd, g_TargetInstance, g_EnableSpeed3x, g_FarmEventHist
     if (!g_mbChipsHwnd)
         return
     chips := []
@@ -1187,6 +1450,8 @@ UpdateFarmSummaryChips(farmCfg, wins, targetWins, avgSec, rph) {
     } else if (wins > 0 && rph > 0) {
         chips.Push({text: Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
     }
+    if (IsObject(g_FarmEventHist) && g_FarmEventHist.wins > 0)
+        chips.Push({text: "Event: " . FormatIntComma(g_FarmEventHist.wins) . "w  |  " . FormatDustCompact(g_FarmEventHist.dust) . " dust", bg: 0x1E1B2E, border: 0x473A6B, fg: 0xD8B4FE})
     Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
 }
 
@@ -1233,11 +1498,39 @@ UpdateFarmDustRow(farmCfg, wins, rph, targetWins := 0) {
     Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
 }
 
+UpdateFarmHistRow(farmCfg, histObj) {
+    global g_mbLVHwnd, g_FarmRowColors
+    if (!IsObject(farmCfg))
+        return
+    Gui, MainB:Default
+    while (LV_GetCount() < 2)
+        LV_Add("", "-", "FARM", "Expert", farmCfg.title, farmCfg.skelName, "Initializing")
+    hWins := IsObject(histObj) ? histObj.wins : 0
+    hPromos := IsObject(histObj) ? histObj.promos : 0
+    hDust := IsObject(histObj) ? Round(histObj.dust) : 0
+    hSess := IsObject(histObj) ? histObj.sessions : 0
+    hEx := Round(hPromos * 0.1266, 1)
+    evKey := MB_GetFarmEventKey(farmCfg)
+    evLabel := RegExReplace(evKey, "^Campaign_", "")
+    if (evLabel = "")
+        evLabel := farmCfg.title
+    winsCol := FormatIntComma(hWins) . "w"
+    dustCol := FormatDustCompact(hDust) . " dust"
+    detail := (hWins > 0) ? (Format("{:.1f}", hEx) . " ex | " . hSess . " sess") : "No runs yet"
+    if (LV_GetCount() < 3)
+        LV_Add("", "HIST", "EVT", winsCol, evLabel, dustCol, detail)
+    else
+        LV_Modify(3, "", "HIST", "EVT", winsCol, evLabel, dustCol, detail)
+    g_FarmRowColors[3] := {0: 0xD8B4FE, 1: 0xC4B5FD, 2: 0x4ADE80, 3: 0xE8E8E8, 4: 0xE5C07B, 5: 0xB8C4D0}
+    Ui_SetListViewCellColors(g_mbLVHwnd, g_FarmRowColors)
+    Ui_FitListViewCols(g_mbLVHwnd, [44, 54, 62, 140, 142, 0], 6)
+}
+
 AppendFarmEventRow(tag, battleTitle, skelName, detailText, tagColor := 0xE5C07B) {
     global g_mbLVHwnd, g_FarmRowColors
     Gui, MainB:Default
-    if (LV_GetCount() >= 52)
-        LV_Delete(3)
+    if (LV_GetCount() >= 53)
+        LV_Delete(4)
     rowIdx := LV_Add("", tag, "EVT", "Expert", battleTitle, skelName, detailText)
     g_FarmRowColors[rowIdx] := {0: tagColor, 1: 0x9AA0A6, 2: 0x7BC0E5, 3: 0xE8E8E8, 4: 0x9AA0A6, 5: tagColor}
     Ui_SetListViewCellColors(g_mbLVHwnd, g_FarmRowColors)
@@ -1834,7 +2127,7 @@ ResolveExpertRandomFarmConfig(catPath, statusPath, onlyOwned) {
 }
 
 RefreshFarmTarget(useCachedStatus := false) {
-    global g_TargetInstance, g_PlanFingerprint, g_FarmConfig, g_FarmRowColors
+    global g_TargetInstance, g_PlanFingerprint, g_FarmConfig, g_FarmRowColors, g_FarmEventHist
     global uiInstDDL, uiChkOwned
 
     GuiControl, MainB:Disable, uiBtnRefresh
@@ -1855,6 +2148,7 @@ RefreshFarmTarget(useCachedStatus := false) {
             return false
         }
         g_FarmConfig := cfg
+        g_FarmEventHist := LoadFarmHistory(MB_GetFarmEventKey(cfg), g_TargetInstance)
         g_PlanFingerprint := CurrentPlanFingerprint()
         g_FarmRowColors := {}
         Gui, MainB:Default
@@ -1888,6 +2182,7 @@ RefreshFarmTarget(useCachedStatus := false) {
         detail := cfg.skelActions . " actions | " . (cfg.campaignActive ? (cfg.dropPct . "% promo") : "campaign off")
         UpdateFarmLiveRow(tagStr, cfg.title, cfg.skelName, detail, tagCol)
         UpdateFarmDustRow(cfg, 0, 0, targetWins)
+        UpdateFarmHistRow(cfg, g_FarmEventHist)
 
         hintColor := cfg.campaignActive ? "6CC644" : "E5C07B"
         GuiControl, MainB:+c%hintColor%, uiHintText
@@ -3452,7 +3747,7 @@ RunExpertRandomFarm() {
     global g_TargetSerial, g_TargetInstance, g_PlanFingerprint, g_FarmConfig
     global g_Running, g_Paused, g_StopRequested, g_PrefsPath, g_Pkg
     global g_FarmWins, g_FarmTargetWins, g_FarmStartTick, g_FarmTotalSec, g_FarmRowColors
-    global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_mbHudDeckLabel
+    global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_mbHudDeckLabel, g_FarmEventHist
     global g_LastPushedHex, g_EnableSpeed3x
     global uiChkOwned, uiDelayEdit
 
@@ -3506,11 +3801,13 @@ RunExpertRandomFarm() {
     g_FarmCachedTapY := 0
     g_LastPushedHex := ""
 
+    g_FarmEventHist := LoadFarmHistory(MB_GetFarmEventKey(g_FarmConfig), g_TargetInstance)
     Gui, MainB:Default
     LV_Delete()
     UpdateFarmSummaryChips(g_FarmConfig, 0, targetWins, 0, 0)
     UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, "Starting session", 0x4ADE80)
     UpdateFarmDustRow(g_FarmConfig, 0, 0, targetWins)
+    UpdateFarmHistRow(g_FarmConfig, g_FarmEventHist)
     g_mbHudDeckLabel := g_FarmConfig.skelName
 
     SetStateBadge("FARMING", "4ADE80")
@@ -3636,6 +3933,7 @@ RunExpertRandomFarm() {
             inLobby := !nextLandedInPrep
             g_FarmWins++
             runSec := Round((A_TickCount - runStartTick) / 1000.0, 1)
+            g_FarmEventHist := RecordFarmHistoryWin(g_FarmConfig, g_TargetInstance, runSec, (g_FarmWins = 1))
             g_FarmTotalSec += runSec
             g_FarmAvgSec := Round(g_FarmTotalSec / g_FarmWins, 1)
             elapsedHr := Max(0.001, (A_TickCount - g_FarmStartTick) / 3600000.0)
@@ -3646,6 +3944,7 @@ RunExpertRandomFarm() {
             liveDetail := g_FarmWins . " wins | " . Round(g_FarmAvgSec) . "s avg | " . Round(g_FarmRph) . "/h" . (g_FarmConfig.campaignActive ? (" | " . FormatDustCompact(f.earned) . " dust") : "")
             UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, liveDetail, 0x4ADE80)
             UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
+            UpdateFarmHistRow(g_FarmConfig, g_FarmEventHist)
             UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, targetWins, g_FarmAvgSec, g_FarmRph)
             MB_UpdateOverlay("Win " . g_FarmWins . " done (" . Round(runSec) . "s)", g_mbHudDeckLabel, "4ADE80")
             MB_RefreshFarmHudMetrics()
@@ -3764,7 +4063,11 @@ OnStart:
     ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
     Gui, MainB:Hide
     MB_UpdateOverlay("BattleTry Plan starting", "0 / " . g_PlanRuns.Length() . " runs", "4ADE80")
-    MB_UpdateMetrics("0 / " . g_PlanRuns.Length() . " runs", "Preparing plan")
+    MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: "0/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
+            , {label: "PACE", sub: "avg", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
+            , {label: "ETA", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]
+        , footer: {badge: "PLAN", badgeBg: 0xFF16263A, badgeBorder: 0xFF2F5B8C, badgeFg: Ui_RgbToBgr(0x9CDCFE)
+            , leftTxt: g_TargetInstance, rightTxt: "BattleTry Plan", rightCol: Ui_RgbToBgr(0x9AA4B4), right2Txt: ""}})
     MB_SyncHudButtons()
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
@@ -3812,7 +4115,11 @@ OnStart:
             pAvg := Round(planTotalSec / okCnt, 1)
             pRph := Round(okCnt / Max(0.001, (A_TickCount - planStartTick) / 3600000.0), 1)
             pEta := (okCnt < g_PlanRuns.Length()) ? FormatDurationCompact((g_PlanRuns.Length() - okCnt) * pAvg) : "0s"
-            MB_UpdateMetrics(okCnt . " / " . g_PlanRuns.Length() . " runs  |  " . Round(pAvg) . "s avg  |  " . Round(pRph) . "/h", "ETA " . pEta)
+            MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: okCnt . "/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
+                    , {label: "PACE", sub: Round(pAvg) . "s", subCol: Ui_RgbToBgr(0x9AA4B4), val: Round(pRph) . "/h", valCol: Ui_RgbToBgr(0x7AA2F7)}
+                    , {label: "ETA", sub: "", val: pEta, valCol: Ui_RgbToBgr(0xE5C07B)}]
+                , footer: {badge: "PLAN", badgeBg: 0xFF16263A, badgeBorder: 0xFF2F5B8C, badgeFg: Ui_RgbToBgr(0x9CDCFE)
+                    , leftTxt: g_TargetInstance, rightTxt: "BattleTry Plan", rightCol: Ui_RgbToBgr(0x9AA4B4), right2Txt: ""}})
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
