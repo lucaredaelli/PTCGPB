@@ -55,9 +55,12 @@ global g_mbToolbarHwnd := 0, g_mbToolbarOwner := 0
 global g_HudBtnPauseHwnd := 0, g_HudBtnStopHwnd := 0, g_HudBtnSpeedHwnd := 0, g_HudBtnGuiHwnd := 0
 global g_mbOverlayHwnd := 0, g_mbOverlayOwner := 0
 global g_mbOverlayDotHwnd := 0, g_mbOverlayLine1Hwnd := 0, g_mbOverlayLine2Hwnd := 0
+global g_mbOverlayRight1Hwnd := 0, g_mbOverlayRight2Hwnd := 0
 global g_mbMetricsHwnd := 0, g_mbMetricsOwner := 0, g_mbMetricsCanvasHwnd := 0
 global g_mbMetricsData := ""
 global g_mbOverlayVisible := false, g_mbOverlayLastDot := "", g_mbOverlayLastL1 := "", g_mbOverlayLastL2 := ""
+global g_mbOverlayLastR1 := "", g_mbOverlayLastR2 := ""
+global g_HudUptimeStartTick := 0, g_HudUptimePausedMs := 0, g_HudUptimePauseStart := 0, g_HudUptimeFinalSec := -1, g_HudHistBaseSec := 0
 global g_mbOverlayLastX := -99999, g_mbOverlayLastY := -99999, g_mbOverlayLastW := 0
 
 global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
@@ -821,6 +824,7 @@ MB_ShowOwnedAtOwnerZ(guiName, guiHwnd, ownerHwnd, x, y, w := 0, h := 0) {
 MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     global g_mbToolbarHwnd, g_mbToolbarOwner, g_HudBtnPauseHwnd, g_HudBtnStopHwnd, g_HudBtnSpeedHwnd, g_HudBtnGuiHwnd
     global g_mbOverlayHwnd, g_mbOverlayOwner, g_mbOverlayDotHwnd, g_mbOverlayLine1Hwnd, g_mbOverlayLine2Hwnd
+    global g_mbOverlayRight1Hwnd, g_mbOverlayRight2Hwnd, g_mbOverlayLastR1, g_mbOverlayLastR2
     global g_mbMetricsHwnd, g_mbMetricsOwner, g_mbMetricsCanvasHwnd
     global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2
     global g_mbOverlayLastX, g_mbOverlayLastY, g_mbOverlayLastW
@@ -857,7 +861,9 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     Ui_SetButtonAccent("MainBToolbar", "HudBtnGui",  0x12485B, 0x185C74, 0x0D3645, 0x247A99, 0x38BDF8)
 
     ; Tier 2: Live Status Bar (h=38)
-    txtW := ovW - 26
+    rightW := 76
+    rx := ovW - rightW - 8
+    txtW := Max(100, rx - 24)
     Gui, MainBOverlay:Destroy
     Gui, MainBOverlay:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbOverlayHwnd
     Gui, MainBOverlay:Margin, 0, 0
@@ -866,9 +872,13 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     Gui, MainBOverlay:Font, s10 Norm c%dotHex%, Segoe UI
     Gui, MainBOverlay:Add, Text, x6 y2 w12 h18 Center BackgroundTrans +Hwndg_mbOverlayDotHwnd, % Chr(0x25CF)
     Gui, MainBOverlay:Font, s8 Bold cE7ECEF, Segoe UI
-    Gui, MainBOverlay:Add, Text, x20 y4 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine1Hwnd,
+    Gui, MainBOverlay:Add, Text, x20 y4 w%txtW% h15 +0x4080 BackgroundTrans +Hwndg_mbOverlayLine1Hwnd,
     Gui, MainBOverlay:Font, s8 Norm c9AA0A6, Segoe UI
-    Gui, MainBOverlay:Add, Text, x20 y20 w%txtW% h15 +0x80 BackgroundTrans +Hwndg_mbOverlayLine2Hwnd,
+    Gui, MainBOverlay:Add, Text, x20 y20 w%txtW% h15 +0x4080 BackgroundTrans +Hwndg_mbOverlayLine2Hwnd,
+    Gui, MainBOverlay:Font, s8 Norm cB8C4D0, Segoe UI
+    Gui, MainBOverlay:Add, Text, x%rx% y4 w%rightW% h15 Right +0x80 BackgroundTrans +Hwndg_mbOverlayRight1Hwnd,
+    Gui, MainBOverlay:Font, s8 Norm c6E7785, Segoe UI
+    Gui, MainBOverlay:Add, Text, x%rx% y20 w%rightW% h15 Right +0x80 BackgroundTrans +Hwndg_mbOverlayRight2Hwnd,
 
     ; Tier 3: Double-Buffered GDI+ KPI Cards (h=48)
     Gui, MainBMetrics:Destroy
@@ -888,6 +898,8 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     g_mbOverlayLastDot := dotHex
     g_mbOverlayLastL1 := ""
     g_mbOverlayLastL2 := ""
+    g_mbOverlayLastR1 := ""
+    g_mbOverlayLastR2 := ""
     g_mbOverlayLastX := -99999
     g_mbOverlayLastY := -99999
     g_mbOverlayLastW := ovW
@@ -1034,6 +1046,66 @@ MB_SetMetricsPanel(panelObj) {
         DllCall("InvalidateRect", "Ptr", g_mbMetricsCanvasHwnd, "Ptr", 0, "Int", 0)
 }
 
+MB_UptimeStart(histBaseSec := 0) {
+    global g_HudUptimeStartTick, g_HudUptimePausedMs, g_HudUptimePauseStart, g_HudUptimeFinalSec, g_HudHistBaseSec
+    g_HudUptimeStartTick := A_TickCount
+    g_HudUptimePausedMs := 0
+    g_HudUptimePauseStart := 0
+    g_HudUptimeFinalSec := -1
+    g_HudHistBaseSec := histBaseSec + 0.0
+}
+
+MB_UptimeSetPaused(isPaused) {
+    global g_HudUptimeStartTick, g_HudUptimePausedMs, g_HudUptimePauseStart
+    if (g_HudUptimeStartTick <= 0)
+        return
+    if (isPaused) {
+        if (g_HudUptimePauseStart = 0)
+            g_HudUptimePauseStart := A_TickCount
+    } else if (g_HudUptimePauseStart > 0) {
+        g_HudUptimePausedMs += (A_TickCount - g_HudUptimePauseStart)
+        g_HudUptimePauseStart := 0
+    }
+}
+
+MB_GetSessionUptimeSec() {
+    global g_HudUptimeStartTick, g_HudUptimePausedMs, g_HudUptimePauseStart, g_HudUptimeFinalSec
+    if (g_HudUptimeFinalSec >= 0)
+        return g_HudUptimeFinalSec
+    if (g_HudUptimeStartTick <= 0)
+        return 0
+    pausedMs := g_HudUptimePausedMs + ((g_HudUptimePauseStart > 0) ? (A_TickCount - g_HudUptimePauseStart) : 0)
+    sec := (A_TickCount - g_HudUptimeStartTick - pausedMs) / 1000.0
+    return (sec > 0) ? sec : 0
+}
+
+MB_UptimeStop() {
+    global g_HudUptimeStartTick, g_HudUptimeFinalSec
+    if (g_HudUptimeStartTick <= 0)
+        return
+    MB_UptimeSetPaused(false)
+    g_HudUptimeFinalSec := MB_GetSessionUptimeSec()
+}
+
+MB_RefreshOverlayUptime() {
+    global g_mbOverlayHwnd, g_mbOverlayRight1Hwnd, g_mbOverlayRight2Hwnd
+    global g_mbOverlayLastR1, g_mbOverlayLastR2
+    global g_HudUptimeStartTick, g_HudHistBaseSec, g_RunMode
+    if (!g_mbOverlayHwnd || !DllCall("IsWindow", "Ptr", g_mbOverlayHwnd) || g_HudUptimeStartTick <= 0)
+        return
+    sessSec := MB_GetSessionUptimeSec()
+    r1 := FormatDurationCompact(sessSec)
+    r2 := (g_RunMode = "farm" && g_HudHistBaseSec > 0) ? ("tot " . FormatDurationCompact(g_HudHistBaseSec + sessSec)) : ""
+    if (r1 != g_mbOverlayLastR1) {
+        GuiControl, MainBOverlay:, %g_mbOverlayRight1Hwnd%, %r1%
+        g_mbOverlayLastR1 := r1
+    }
+    if (r2 != g_mbOverlayLastR2) {
+        GuiControl, MainBOverlay:, %g_mbOverlayRight2Hwnd%, %r2%
+        g_mbOverlayLastR2 := r2
+    }
+}
+
 MB_SyncHudButtons() {
     global g_Running, g_Paused, g_EnableSpeed3x, g_mbToolbarHwnd
     if (!g_mbToolbarHwnd || !DllCall("IsWindow", "Ptr", g_mbToolbarHwnd))
@@ -1140,6 +1212,7 @@ MB_UpdateOverlay(line1, line2 := "", dotHex := "4ADE80") {
         GuiControl, MainBOverlay:Font, %g_mbOverlayDotHwnd%
         g_mbOverlayLastDot := dotHex
     }
+    MB_RefreshOverlayUptime()
     MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW)
 
     if (!g_mbOverlayVisible) {
@@ -1182,6 +1255,7 @@ MB_OverlayRepositionTimer:
     ovNW := Max(275, ovOW - 8)
     MB_EnsureHudCreated(ovNW)
     MB_SyncHudPosition(ovOwner, ovOX + 4, ovOY + ovOH, ovNW)
+    MB_RefreshOverlayUptime()
 return
 
 OnHudPauseResume:
@@ -3730,6 +3804,7 @@ RunExpertRandomFarm() {
     g_LastPushedHex := ""
 
     g_FarmEventHist := LoadFarmHistory(MB_GetFarmEventKey(g_FarmConfig), g_TargetInstance)
+    MB_UptimeStart(IsObject(g_FarmEventHist) ? g_FarmEventHist.totalSec : 0)
     Gui, MainB:Default
     LV_Delete()
     UpdateFarmSummaryChips(g_FarmConfig, 0, targetWins, 0, 0)
@@ -3864,7 +3939,7 @@ RunExpertRandomFarm() {
             g_FarmEventHist := RecordFarmHistoryWin(g_FarmConfig, g_TargetInstance, runSec, (g_FarmWins = 1))
             g_FarmTotalSec += runSec
             g_FarmAvgSec := Round(g_FarmTotalSec / g_FarmWins, 1)
-            elapsedHr := Max(0.001, (A_TickCount - g_FarmStartTick) / 3600000.0)
+            elapsedHr := Max(0.001, MB_GetSessionUptimeSec() / 3600.0)
             g_FarmRph := Round(g_FarmWins / elapsedHr, 1)
             promos := g_FarmConfig.campaignActive ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
             f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, g_FarmConfig.campaignActive ? g_FarmConfig.dropPct : 0, targetWins)
@@ -3881,6 +3956,8 @@ RunExpertRandomFarm() {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
         hadError := true
     } finally {
+        MB_UptimeStop()
+        MB_RefreshOverlayUptime()
         g_Running := false
         g_Paused := false
         if (g_EnableSpeed3x)
@@ -3990,6 +4067,7 @@ OnStart:
 
     ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
     Gui, MainB:Hide
+    MB_UptimeStart(0)
     MB_UpdateOverlay("BattleTry Plan starting", "0 / " . g_PlanRuns.Length() . " runs", "4ADE80")
     MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: "0/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
             , {label: "PACE", sub: "", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
@@ -4039,7 +4117,7 @@ OnStart:
             okCnt++
             planTotalSec += Round((A_TickCount - rStartTick) / 1000.0, 1)
             pAvg := Round(planTotalSec / okCnt, 1)
-            pRph := Round(okCnt / Max(0.001, (A_TickCount - planStartTick) / 3600000.0), 1)
+            pRph := Round(okCnt / Max(0.001, MB_GetSessionUptimeSec() / 3600.0), 1)
             pEta := (okCnt < g_PlanRuns.Length()) ? FormatDurationCompact((g_PlanRuns.Length() - okCnt) * pAvg) : "0s"
             MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: okCnt . "/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
                     , {label: "PACE", sub: Round(pAvg) . "s", subCol: Ui_RgbToBgr(0x9AA4B4), val: Round(pRph) . "/h", valCol: Ui_RgbToBgr(0x7AA2F7)}
@@ -4049,6 +4127,8 @@ OnStart:
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
         hadError := true
     } finally {
+        MB_UptimeStop()
+        MB_RefreshOverlayUptime()
         g_Running := false
         g_Paused := false
         if (g_EnableSpeed3x)
@@ -4093,6 +4173,7 @@ OnPause:
     if (!g_Running)
         return
     g_Paused := !g_Paused
+    MB_UptimeSetPaused(g_Paused)
     GuiControl, MainB:, uiBtnPause, % g_Paused ? "Resume" : "Pause"
     if (g_Paused) {
         Ui_SetButtonAccent("MainB", "uiBtnPause", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
@@ -4113,6 +4194,7 @@ OnStop:
         return
     g_StopRequested := true
     g_Paused := false
+    MB_UptimeSetPaused(false)
     GuiControl, MainB:, uiBtnPause, Pause
     Ui_ClearButtonAccent("MainB", "uiBtnPause")
     SetStateBadge("STOPPING", "E06C75")
