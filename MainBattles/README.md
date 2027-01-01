@@ -41,7 +41,7 @@ Standalone AutoHotkey v1 tool for completing Solo Battle (`Step-Up` and `Random`
 - Farm mode updates two live rows in place (session summary + `1h / 4h / 8h` drop-rate Shinedust & `ex` forecast), appending rows only for `RETRY` / `FAIL` events.
 - `Enable 3x speed (Ctrl+3)` (persisted in `data\settings.ini`, default on) sends `Ctrl+3` directly to MuMu's Qt input window (`PostMessage`, zero focus steal) at start, after game restarts, and post-resume across both `BattleTry Plan` and `Farm Expert Random`, restoring `1x` when finished or stopped.
 - In farming mode, `Start Farm` reuses cached `data\status_<inst>.json` for `<1s` startup (skipping the 15-20s RAM scan); clicking `Refresh Target` always forces a fresh live RAM scan.
-- Pixel polling uses fast in-memory `PrintWindow` capture on `nemudisplay` (~11 ms/frame) with automatic fallback to `adb screencap` when minimized or blank, while OCR and resolution checks remain on native `540x960` PNG captures.
+- Pixel polling uses fast in-memory `PrintWindow` capture on `nemudisplay` (11 ms/frame) with automatic fallback to `adb screencap` when minimized or blank, while OCR and resolution checks remain on native `540x960` PNG captures.
 - Farming mode caches the `Expert` battle card tap Y coordinate, stays in the `Prep` screen if it reopens automatically after victory, caches the pushed `.hex` skeleton on device, batches `force-stop -> inject -> am start` into a single ADB shell call, uses direct `adb input tap` calls, and defers defeat/error OCR checks until 14s into post-victory.
 
 ## Skeletons (`skeletons/`)

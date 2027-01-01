@@ -48,7 +48,6 @@ global g_FarmWins := 0, g_FarmTargetWins := 50, g_FarmStartTick := 0, g_FarmTota
 global g_FarmAvgSec := 0, g_FarmRph := 0
 global g_FarmRowColors := {}
 global g_FarmCachedTapY := 0
-global g_FarmPhaseStats := ""
 global g_mbHudDeckLabel := ""
 global g_LastPushedHex := ""
 global g_mbToolbarHwnd := 0, g_mbToolbarOwner := 0
@@ -1020,22 +1019,22 @@ return
 MB_RefreshFarmHudMetrics() {
     global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph
     if (!IsObject(g_FarmConfig)) {
-        MB_UpdateMetrics("Wins: 0", "No target loaded")
+        MB_UpdateMetrics("0 wins", "No target loaded")
         return
     }
     targetWins := GetFarmTargetWins()
-    winTxt := (targetWins > 0) ? (g_FarmWins . "/" . targetWins) : g_FarmWins
+    winTxt := (targetWins > 0) ? (g_FarmWins . " / " . targetWins . " wins") : (g_FarmWins . " wins")
     campOn := g_FarmConfig.campaignActive
     promos := campOn ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
     f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, campOn ? g_FarmConfig.dropPct : 0, targetWins)
     evTxt := Format("{:.1f}", f.evPerPack)
 
     if (g_FarmWins <= 0) {
-        m1 := "Wins: " . winTxt . (campOn ? (" | Drop: " . g_FarmConfig.dropPct . "%") : " | Campaign off")
+        m1 := winTxt . (campOn ? ("  |  " . g_FarmConfig.dropPct . "% Promo") : "  |  Campaign inactive")
         if (campOn && targetWins > 0)
-            m2 := "Goal: ~" . FormatDustCompact(f.targetTotal) . " dust (" . evTxt . "/pack)"
+            m2 := "Goal " . FormatDustCompact(f.targetTotal) . " dust  |  " . evTxt . "/pack"
         else
-            m2 := campOn ? ("EV: " . evTxt . " dust/pack | Measuring...") : "Measuring pace..."
+            m2 := campOn ? ("Dust EV " . evTxt . "/pack") : "Measuring pace"
         MB_UpdateMetrics(m1, m2)
         return
     }
@@ -1045,18 +1044,23 @@ MB_RefreshFarmHudMetrics() {
     if (campOn) {
         if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0) {
             etaSec := (targetWins - g_FarmWins) * g_FarmAvgSec
-            m1 := "Wins: " . winTxt . " | ~" . promos . " promo | " . rphInt . "/h"
-            m2 := "Dust: ~" . FormatDustCompact(f.earned) . "/~" . FormatDustCompact(f.targetTotal) . " | ETA " . FormatDurationCompact(etaSec)
+            m1 := winTxt . "  |  " . rphInt . "/h  |  ETA " . FormatDurationCompact(etaSec)
+            m2 := "Dust " . FormatDustCompact(f.earned) . " / " . FormatDustCompact(f.targetTotal) . "  |  " . avgInt . "s avg"
+        } else if (g_FarmConfig.dropPct >= 100) {
+            m1 := winTxt . "  |  " . avgInt . "s avg  |  " . rphInt . "/h"
+            m2 := "Dust " . FormatDustCompact(f.earned) . "  |  " . FormatDustCompact(f.perHour) . "/h"
         } else {
-            m1 := "Wins: " . winTxt . " | Promos: ~" . promos . " | " . rphInt . "/h"
-            m2 := "Avg: " . avgInt . "s | Dust: ~" . FormatDustCompact(f.earned) . " (~" . FormatDustCompact(f.perHour) . "/h)"
+            m1 := winTxt . "  |  " . promos . " packs  |  " . rphInt . "/h"
+            m2 := "Dust " . FormatDustCompact(f.earned) . "  |  " . FormatDustCompact(f.perHour) . "/h  |  " . avgInt . "s avg"
         }
     } else {
-        m1 := "Wins: " . winTxt . " | " . rphInt . "/h"
-        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
-            m2 := "Avg: " . avgInt . "s | ETA: " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
-        else
-            m2 := "Avg: " . avgInt . "s | Campaign inactive"
+        if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0) {
+            m1 := winTxt . "  |  " . rphInt . "/h  |  ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
+            m2 := avgInt . "s avg  |  Campaign inactive"
+        } else {
+            m1 := winTxt . "  |  " . avgInt . "s avg  |  " . rphInt . "/h"
+            m2 := "Campaign inactive"
+        }
     }
     MB_UpdateMetrics(m1, m2)
 }
@@ -1142,38 +1146,38 @@ UpdateFarmSummaryChips(farmCfg, wins, targetWins, avgSec, rph) {
     if (!g_mbChipsHwnd)
         return
     chips := []
-    chips.Push({text: "Target: " . g_TargetInstance, bg: 0x171A21, border: 0x2E3442, fg: 0xDCE2EC, bold: true})
+    chips.Push({text: g_TargetInstance, bg: 0x171A21, border: 0x2E3442, fg: 0xDCE2EC, bold: true})
     if (g_EnableSpeed3x)
-        chips.Push({text: "Speed: 3x", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+        chips.Push({text: "3x", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
     if (!IsObject(farmCfg)) {
         chips.Push({text: "No target loaded", bg: 0x171A21, border: 0x2E3442, fg: 0x9AA0A6})
         Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
         return
     }
     if (farmCfg.campaignActive)
-        chips.Push({text: "Drop: " . farmCfg.dropPct . "% Promo", bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644, bold: true})
+        chips.Push({text: farmCfg.dropPct . "% Promo", bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644, bold: true})
     else
-        chips.Push({text: "Campaign: Inactive", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B, bold: true})
+        chips.Push({text: "Campaign Inactive", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B, bold: true})
     if (farmCfg.skelMissing > 0)
-        chips.Push({text: "Deck: Missing " . farmCfg.skelMissing, bg: 0x3A1D22, border: 0x8F383D, fg: 0xE06C75, bold: true})
+        chips.Push({text: "Missing " . farmCfg.skelMissing . " cards", bg: 0x3A1D22, border: 0x8F383D, fg: 0xE06C75, bold: true})
     else if (farmCfg.skelName != "")
-        chips.Push({text: "Deck: " . farmCfg.skelName, bg: 0x171A21, border: 0x2E3442, fg: 0xC5D4F7})
-    winTxt := (targetWins > 0) ? (wins . "/" . targetWins) : wins
-    chips.Push({text: "Wins: " . winTxt, bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644})
+        chips.Push({text: farmCfg.skelName, bg: 0x171A21, border: 0x2E3442, fg: 0xC5D4F7})
+    winTxt := (targetWins > 0) ? (wins . " / " . targetWins . " wins") : (wins . " wins")
+    chips.Push({text: winTxt, bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644})
     if (farmCfg.campaignActive) {
         f := CalcPromoDustForecast(wins, rph, farmCfg.dropPct, targetWins)
         if (wins > 0) {
             if (rph > 0)
-                chips.Push({text: "Rate: " . Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
-            chips.Push({text: "Dust: ~" . FormatDustCompact(f.earned) . " (~" . FormatDustCompact(f.perHour) . "/h)", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
-            chips.Push({text: "ex: ~" . Format("{:.1f}", f.expEx), bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
+                chips.Push({text: Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+            chips.Push({text: "Dust " . FormatDustCompact(f.earned) . "  |  " . FormatDustCompact(f.perHour) . "/h", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
+            chips.Push({text: Format("{:.1f}", f.expEx) . " ex", bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
         } else {
-            chips.Push({text: "EV: " . Format("{:.1f}", f.evPerPack) . " dust/pack", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
+            chips.Push({text: "EV " . Format("{:.1f}", f.evPerPack) . " dust/pack", bg: 0x2B2416, border: 0x6E5625, fg: 0xE5C07B})
             if (targetWins > 0)
-                chips.Push({text: "Goal: ~" . FormatDustCompact(f.targetTotal) . " dust", bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
+                chips.Push({text: "Goal " . FormatDustCompact(f.targetTotal) . " dust", bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
         }
     } else if (wins > 0 && rph > 0) {
-        chips.Push({text: "Rate: " . Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+        chips.Push({text: Round(rph) . "/h", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
     }
     Ui_UpdateChipCloud(g_mbChipsHwnd, 652, chips, "0B0C0E", 8, 8, 20, 6, 4)
 }
@@ -1197,20 +1201,20 @@ UpdateFarmDustRow(farmCfg, wins, rph, targetWins := 0) {
         return
     Gui, MainB:Default
     if (LV_GetCount() = 0)
-        LV_Add("", "-", "FARM", "Expert", farmCfg.title, farmCfg.skelName, "Initializing...")
+        LV_Add("", "-", "FARM", "Expert", farmCfg.title, farmCfg.skelName, "Initializing")
     campOn := farmCfg.campaignActive
     if (!campOn) {
         evCol := "n/a"
-        detail := "Campaign inactive (no promo drop)"
+        detail := "Campaign inactive"
     } else {
         f := CalcPromoDustForecast(wins, rph, farmCfg.dropPct, targetWins)
         evCol := Format("{:.1f}", f.evPerPack) . "/p"
         if (wins <= 0)
-            detail := "12.66% ex(720) + 15.82% 3D(240) + 71.52% 1D(20)"
+            detail := "12.66% ex (720) + 15.82% 3D (240) + 71.52% 1D (20)"
         else if (targetWins > 0)
-            detail := "Now: ~" . FormatDustCompact(f.earned) . " / ~" . FormatDustCompact(f.targetTotal) . " | 1h: ~" . FormatDustCompact(f.proj1h) . " | ex: ~" . Format("{:.1f}", f.expEx)
+            detail := FormatDustCompact(f.earned) . " / " . FormatDustCompact(f.targetTotal) . " | 1h " . FormatDustCompact(f.proj1h) . " | " . Format("{:.1f}", f.expEx) . " ex"
         else
-            detail := "1h: ~" . FormatDustCompact(f.proj1h) . " | 4h: ~" . FormatDustCompact(f.proj4h) . " | 8h: ~" . FormatDustCompact(f.proj8h) . " | ex: ~" . Format("{:.1f}", f.expEx)
+            detail := "1h " . FormatDustCompact(f.proj1h) . " | 4h " . FormatDustCompact(f.proj4h) . " | 8h " . FormatDustCompact(f.proj8h) . " | " . Format("{:.1f}", f.expEx) . " ex"
     }
     if (LV_GetCount() < 2)
         LV_Add("", "DUST", "EV", evCol, "Promo Drop Forecast", "Shinedust EV", detail)
@@ -1633,7 +1637,7 @@ EnsureCatalogAndStatus(ByRef catPath, ByRef metaPath, ByRef statusPath, useCache
             return true
     }
 
-    SetStatus("Scanning live RAM on " . g_TargetInstance . " (~15s)...", "7AA2F7")
+    SetStatus("Scanning live RAM on " . g_TargetInstance . " (15s)...", "7AA2F7")
     r2 := AdbShell(g_TargetSerial, "/data/ptcgp/main-battle-helper battle-status --out /data/ptcgp/main_status.json")
     if (r2.exitCode != 0) {
         SetStatus("battle-status failed: " . r2.stderr . " " . r2.stdout, "E06C75")
@@ -3228,7 +3232,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     hexCacheKey := serial . "|" . runObj.hexPath
     if (g_LastPushedHex != hexCacheKey) {
         if (isFarmMode)
-            MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Pushing skeleton...", g_mbHudDeckLabel, "4ADE80")
+            MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Pushing deck", g_mbHudDeckLabel, "4ADE80")
         pushRes := AdbPushFile(serial, runObj.hexPath, "/data/local/tmp/mb_run.hex")
         if (pushRes.exitCode != 0) {
             g_LastPushedHex := ""
@@ -3261,7 +3265,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     }
 
     if (isFarmMode)
-        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Starting battle...", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Starting battle", g_mbHudDeckLabel, "4ADE80")
     RunWait, "%g_AdbExe%" -s %serial% shell "rm -f %g_PrefsPath% && input tap 270 815", , Hide UseErrorLevel
 
     prefDeadline := A_TickCount + 45000
@@ -3328,7 +3332,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
 
     ; Batched force-stop -> wait exit -> helper inject -> am start (single ADB shell)
     if (isFarmMode)
-        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Injecting & rebooting...", g_mbHudDeckLabel, "7AA2F7")
+        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Injecting & rebooting", g_mbHudDeckLabel, "7AA2F7")
     batchCmd := "am force-stop " . g_Pkg
         . "; i=0; while [ $i -lt 40 ] && pidof " . g_Pkg . " >/dev/null 2>&1; do (sleep 0.1 2>/dev/null || sleep 1); i=$((i+1)); done"
         . "; if pidof " . g_Pkg . " >/dev/null 2>&1; then rm -f " . g_PrefsPath . "; echo MB_ERR_STOP; exit 11; fi"
@@ -3395,7 +3399,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
     }
 
     if (isFarmMode)
-        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Resuming battle...", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Resuming battle", g_mbHudDeckLabel, "4ADE80")
     confirmDeadline := A_TickCount + 10000
     nextTap := 0
     while (A_TickCount <= confirmDeadline) {
@@ -3420,7 +3424,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
 
     Sleep, 1500
     if (isFarmMode)
-        MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Claiming victory...", g_mbHudDeckLabel, "4ADE80")
+        MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Claiming rewards", g_mbHudDeckLabel, "4ADE80")
     advErr := ""
     if (!AdvancePostVictoryToLobby(serial, runObj.kind, 65, advErr, isFarmMode, outLandedInPrep)) {
         errMsg := (advErr != "") ? advErr : "Failed advancing post-victory to lobby."
@@ -3440,7 +3444,7 @@ RunExpertRandomFarm() {
     global g_TargetSerial, g_TargetInstance, g_PlanFingerprint, g_FarmConfig
     global g_Running, g_Paused, g_StopRequested, g_PrefsPath, g_Pkg
     global g_FarmWins, g_FarmTargetWins, g_FarmStartTick, g_FarmTotalSec, g_FarmRowColors
-    global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_FarmPhaseStats, g_mbHudDeckLabel
+    global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_mbHudDeckLabel
     global g_LastPushedHex, g_EnableSpeed3x
     global uiChkOwned, uiDelayEdit
 
@@ -3497,10 +3501,9 @@ RunExpertRandomFarm() {
     Gui, MainB:Default
     LV_Delete()
     UpdateFarmSummaryChips(g_FarmConfig, 0, targetWins, 0, 0)
-    UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, "Starting session...", 0x4ADE80)
+    UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, "Starting session", 0x4ADE80)
     UpdateFarmDustRow(g_FarmConfig, 0, 0, targetWins)
-    g_mbHudDeckLabel := "Expert Random | " . g_FarmConfig.skelName
-    g_FarmPhaseStats := "Wins: " . ((targetWins > 0) ? ("0/" . targetWins) : "0") . " | " . g_FarmConfig.skelName
+    g_mbHudDeckLabel := g_FarmConfig.skelName
 
     SetStateBadge("FARMING", "4ADE80")
     GuiControl, MainB:Disable, uiBtnRefresh
@@ -3520,7 +3523,7 @@ RunExpertRandomFarm() {
 
     ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
     Gui, MainB:Hide
-    MB_UpdateOverlay("Promo Farm starting...", g_mbHudDeckLabel, "4ADE80")
+    MB_UpdateOverlay("Promo Farm starting", g_mbHudDeckLabel, "4ADE80")
     MB_RefreshFarmHudMetrics()
     MB_SyncHudButtons()
     if (g_EnableSpeed3x)
@@ -3554,7 +3557,7 @@ RunExpertRandomFarm() {
 
             if (!landedInPrep) {
                 if (!inLobby) {
-                    MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Entering Random lobby...", g_mbHudDeckLabel, "4ADE80")
+                    MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Entering lobby", g_mbHudDeckLabel, "4ADE80")
                     if (!EnterCategoryLobby(g_TargetSerial, "random")) {
                         if (g_StopRequested)
                             break
@@ -3564,7 +3567,7 @@ RunExpertRandomFarm() {
                     }
                 }
                 if (stepErr = "") {
-                    MB_UpdateOverlay("Win #" . (g_FarmWins + 1) . " | Opening Expert...", g_mbHudDeckLabel, "4ADE80")
+                    MB_UpdateOverlay("Win " . (g_FarmWins + 1) . " | Opening Expert", g_mbHudDeckLabel, "4ADE80")
                     if (!OpenTargetBattle(g_TargetSerial, runObj.battleId, runObj.title, runObj.diff, "random", g_FarmCachedTapY, true)) {
                         if (g_StopRequested)
                             break
@@ -3601,7 +3604,7 @@ RunExpertRandomFarm() {
                 }
                 AppendFarmEventRow("RETRY", g_FarmConfig.title, g_FarmConfig.skelName, stepErr . " (" . consecErrors . "/3)", 0xE5C07B)
                 SetStatus("Transient error (" . consecErrors . "/3): " . stepErr . " - recovering...", "E5C07B")
-                MB_UpdateOverlay("Retry " . consecErrors . "/3 | Recovering...", stepErr, "E5C07B")
+                MB_UpdateOverlay("Retry " . consecErrors . "/3 | Recovering", stepErr, "E5C07B")
                 inLobby := false
                 landedInPrep := false
                 g_FarmCachedTapY := 0
@@ -3632,12 +3635,11 @@ RunExpertRandomFarm() {
             promos := g_FarmConfig.campaignActive ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
             f := CalcPromoDustForecast(g_FarmWins, g_FarmRph, g_FarmConfig.campaignActive ? g_FarmConfig.dropPct : 0, targetWins)
 
-            liveDetail := "W:" . g_FarmWins . " | " . Round(g_FarmAvgSec) . "s | " . Round(g_FarmRph) . "/h" . (g_FarmConfig.campaignActive ? (" | ~" . FormatDustCompact(f.earned) . " dust") : "")
+            liveDetail := g_FarmWins . " wins | " . Round(g_FarmAvgSec) . "s avg | " . Round(g_FarmRph) . "/h" . (g_FarmConfig.campaignActive ? (" | " . FormatDustCompact(f.earned) . " dust") : "")
             UpdateFarmLiveRow("RUN", g_FarmConfig.title, g_FarmConfig.skelName, liveDetail, 0x4ADE80)
             UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
             UpdateFarmSummaryChips(g_FarmConfig, g_FarmWins, targetWins, g_FarmAvgSec, g_FarmRph)
-            g_FarmPhaseStats := "Wins: " . ((targetWins > 0) ? (g_FarmWins . "/" . targetWins) : g_FarmWins) . (g_FarmConfig.campaignActive ? (" | ~" . promos . " promo") : "") . " | " . Round(g_FarmRph) . "/h"
-            MB_UpdateOverlay("Win #" . g_FarmWins . " done (" . Round(runSec) . "s)", g_mbHudDeckLabel, "4ADE80")
+            MB_UpdateOverlay("Win " . g_FarmWins . " done (" . Round(runSec) . "s)", g_mbHudDeckLabel, "4ADE80")
             MB_RefreshFarmHudMetrics()
         }
     } catch e {
@@ -3666,28 +3668,28 @@ RunExpertRandomFarm() {
 
     promosFinal := g_FarmConfig.campaignActive ? Round(g_FarmWins * g_FarmConfig.dropPct / 100.0) : 0
     fFinal := CalcPromoDustForecast(g_FarmWins, g_FarmRph, g_FarmConfig.campaignActive ? g_FarmConfig.dropPct : 0, targetWins)
-    dustSuffix := (g_FarmConfig.campaignActive && fFinal.earned > 0) ? (", ~" . FormatDustCompact(fFinal.earned) . " dust") : ""
-    promoSuffix := g_FarmConfig.campaignActive ? (", ~" . promosFinal . " promo(s)") : ""
-    avgSuffix := (g_FarmWins > 0) ? (", avg " . Round(g_FarmAvgSec) . "s") : ""
+    dustSuffix := (g_FarmConfig.campaignActive && fFinal.earned > 0) ? (", " . FormatDustCompact(fFinal.earned) . " dust") : ""
+    promoSuffix := g_FarmConfig.campaignActive ? (", " . promosFinal . " promo(s)") : ""
+    avgSuffix := (g_FarmWins > 0) ? (", " . Round(g_FarmAvgSec) . "s avg") : ""
     UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
     MB_RefreshFarmHudMetrics()
     if (hadError) {
-        SetStatus("Farm error: " . lastErr . " (wins: " . g_FarmWins . promoSuffix . dustSuffix . avgSuffix . ")", "E06C75")
+        SetStatus("Farm error: " . lastErr . " (" . g_FarmWins . " wins" . promoSuffix . dustSuffix . avgSuffix . ")", "E06C75")
         SetStateBadge("ERROR", "E06C75")
-        MB_UpdateOverlay("ERROR: " . lastErr, g_mbHudDeckLabel, "E06C75")
+        MB_UpdateOverlay("Error: " . lastErr, g_mbHudDeckLabel, "E06C75")
         return
     }
     if (g_StopRequested) {
-        UpdateFarmLiveRow("STOP", g_FarmConfig.title, g_FarmConfig.skelName, "Stopped | W:" . g_FarmWins . dustSuffix, 0xE5C07B)
+        UpdateFarmLiveRow("STOP", g_FarmConfig.title, g_FarmConfig.skelName, "Stopped | " . g_FarmWins . " wins" . dustSuffix, 0xE5C07B)
         SetStatus("Farm stopped after " . g_FarmWins . " win(s)" . promoSuffix . dustSuffix . avgSuffix . ".", "E5C07B")
         SetStateBadge("STOPPED", "E5C07B")
-        MB_UpdateOverlay("STOPPED", g_mbHudDeckLabel, "E5C07B")
+        MB_UpdateOverlay("Stopped", g_mbHudDeckLabel, "E5C07B")
         return
     }
-    UpdateFarmLiveRow("DONE", g_FarmConfig.title, g_FarmConfig.skelName, "Done | W:" . g_FarmWins . dustSuffix . avgSuffix, 0x6CC644)
+    UpdateFarmLiveRow("DONE", g_FarmConfig.title, g_FarmConfig.skelName, "Done | " . g_FarmWins . " wins" . dustSuffix . avgSuffix, 0x6CC644)
     SetStatus("Farm target reached: " . g_FarmWins . " win(s)" . promoSuffix . dustSuffix . avgSuffix . ".", "6CC644")
     SetStateBadge("DONE", "6CC644")
-    MB_UpdateOverlay("DONE: Target reached", g_mbHudDeckLabel, "6CC644")
+    MB_UpdateOverlay("Target reached", g_mbHudDeckLabel, "6CC644")
 }
 
 OnRefreshPlan:
@@ -3753,8 +3755,8 @@ OnStart:
 
     ; Hide main GUI right after start (reopen anytime via HUD GUI button or tray)
     Gui, MainB:Hide
-    MB_UpdateOverlay("BattleTry Plan starting...", "0/" . g_PlanRuns.Length() . " runs", "4ADE80")
-    MB_UpdateMetrics("Runs: 0/" . g_PlanRuns.Length(), "Preparing BattleTry plan...")
+    MB_UpdateOverlay("BattleTry Plan starting", "0 / " . g_PlanRuns.Length() . " runs", "4ADE80")
+    MB_UpdateMetrics("0 / " . g_PlanRuns.Length() . " runs", "Preparing plan")
     MB_SyncHudButtons()
     if (g_EnableSpeed3x)
         MB_SetGameSpeed(g_TargetInstance, 3)
@@ -3802,7 +3804,7 @@ OnStart:
             pAvg := Round(planTotalSec / okCnt, 1)
             pRph := Round(okCnt / Max(0.001, (A_TickCount - planStartTick) / 3600000.0), 1)
             pEta := (okCnt < g_PlanRuns.Length()) ? FormatDurationCompact((g_PlanRuns.Length() - okCnt) * pAvg) : "0s"
-            MB_UpdateMetrics("Runs: " . okCnt . "/" . g_PlanRuns.Length() . " | " . Round(pRph) . "/h", "Avg: " . Round(pAvg) . "s | ETA: " . pEta)
+            MB_UpdateMetrics(okCnt . " / " . g_PlanRuns.Length() . " runs  |  " . Round(pAvg) . "s avg  |  " . Round(pRph) . "/h", "ETA " . pEta)
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
@@ -3857,12 +3859,12 @@ OnPause:
         Ui_SetButtonAccent("MainB", "uiBtnPause", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
         SetStateBadge("PAUSED", "E5C07B")
         SetStatus("Paused.", "E5C07B")
-        MB_UpdateOverlay("PAUSED", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Click Resume to continue", "E5C07B")
+        MB_UpdateOverlay("Paused", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Click Resume to continue", "E5C07B")
     } else {
         Ui_ClearButtonAccent("MainB", "uiBtnPause")
         SetStateBadge((g_RunMode = "farm") ? "FARMING" : "RUNNING", "4ADE80")
         SetStatus("Resumed.", "7AA2F7")
-        MB_UpdateOverlay("Resumed...", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Running BattleTry plan", "4ADE80")
+        MB_UpdateOverlay("Resumed", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Running BattleTry plan", "4ADE80")
     }
     MB_SyncHudButtons()
 return
@@ -3876,7 +3878,7 @@ OnStop:
     Ui_ClearButtonAccent("MainB", "uiBtnPause")
     SetStateBadge("STOPPING", "E06C75")
     SetStatus("Stop requested.", "E06C75")
-    MB_UpdateOverlay("STOPPING...", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Waiting for current step", "E06C75")
+    MB_UpdateOverlay("Stopping", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Waiting for current step", "E06C75")
     MB_SyncHudButtons()
 return
 
