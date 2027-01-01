@@ -354,6 +354,11 @@ LoadMuMuInstances() {
             . "$items = @(); "
             . "if ($j.PSObject.Properties['name'] -and $j.name) { $items += $j } "
             . "else { foreach ($p in $j.PSObject.Properties) { if ($p.Value -and $p.Value.name) { $items += $p.Value } } }; "
+            . "$items = $items | Sort-Object "
+            . "{ if ($_.is_android_started -or $_.is_process_started) { 0 } else { 1 } }, "
+            . "{ if ([string]$_.name -match '^\d+$') { 1 } else { 0 } }, "
+            . "{ if ([string]$_.name -match '^\d+$') { [int]$_.name } else { 0 } }, "
+            . "{ [string]$_.name }; "
             . "foreach ($v in $items) { "
             . "$ip = if ($v.adb_host_ip) { [string]$v.adb_host_ip } else { '' }; "
             . "$pt = if ($v.adb_port) { [int]$v.adb_port } else { 0 }; "
@@ -385,7 +390,7 @@ LoadMuMuInstances() {
 }
 
 BuildGui() {
-    global g_TargetInstance, g_RunMode, g_FarmTargetWins, g_FarmInfinite, g_EnableSpeed3x
+    global g_TargetInstance, g_RunMode, g_FarmTargetWins, g_FarmInfinite, g_EnableSpeed3x, g_InstanceNames
     global uiInstDDL, uiModeDDL, uiChkInfinite, uiFarmTargetLbl, uiFarmTargetEdit
     global uiChkStepUp, uiChkRandom, uiChkOwned, uiChkSpeed3x, uiDelayEdit
     global uiStatus, uiLV, uiBtnRefresh, uiBtnStart, uiBtnPause, uiBtnStop, uiBtnCapture, uiBtnClose
@@ -414,22 +419,12 @@ BuildGui() {
             selIdx := idx
     }
     g_TargetInstance := g_InstanceNames[selIdx]
-    Gui, MainB:Add, DropDownList, x16 y49 w268 +Hwndg_mbInstDDLHwnd gOnInstChanged Background15171B cWhite vuiInstDDL Choose%selIdx%, %ddlList%
-    if (g_mbInstDDLHwnd) {
-        SendMessage, 0x0153, -1, % Round(18 * dpiScale), , ahk_id %g_mbInstDDLHwnd%
-        SendMessage, 0x0153, 0, % Round(22 * dpiScale), , ahk_id %g_mbInstDDLHwnd%
-        SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbInstDDLHwnd%
-    }
+    Gui, MainB:Add, DropDownList, x16 y49 w268 +0x200000 +Hwndg_mbInstDDLHwnd gOnInstChanged Background15171B cWhite vuiInstDDL Choose%selIdx%, %ddlList%
 
     Ui_AddSectionHeader("MainB", 16, 86, 268, "MODE && TARGET", "7AA2F7")
     modeIdx := (g_RunMode = "farm") ? 2 : 1
     Gui, MainB:Font, s9 Norm cWhite, Segoe UI
-    Gui, MainB:Add, DropDownList, x16 y104 w268 +Hwndg_mbModeDDLHwnd gOnModeChanged Background15171B cWhite vuiModeDDL Choose%modeIdx%, BattleTry Plan (Step-Up & Random)|Farm Expert Random (Promo Drop)
-    if (g_mbModeDDLHwnd) {
-        SendMessage, 0x0153, -1, % Round(18 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
-        SendMessage, 0x0153, 0, % Round(22 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
-        SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbModeDDLHwnd%
-    }
+    Gui, MainB:Add, DropDownList, x16 y104 w268 +0x200000 +Hwndg_mbModeDDLHwnd gOnModeChanged Background15171B cWhite vuiModeDDL Choose%modeIdx%, BattleTry Plan (Step-Up & Random)|Farm Expert Random (Promo Drop)
     Gui, MainB:Font, s9 Norm cE8E8E8, Segoe UI
     ; Plan-mode controls (shown in Plan mode)
     Gui, MainB:Add, Checkbox, x16 y138 w130 h20 Checked gOnFilterChanged vuiChkStepUp, Step-Up Battles
@@ -497,6 +492,19 @@ BuildGui() {
 
     ; Apply PTCGPB dark theme & semantic button accents
     Ui_ApplyDarkTheme("MainB")
+    instVis := Min(Max(g_InstanceNames.Length(), 1), 10)
+    if (g_mbInstDDLHwnd) {
+        SendMessage, 0x0153, -1, % Round(18 * dpiScale), , ahk_id %g_mbInstDDLHwnd%
+        SendMessage, 0x0153, 0, % Round(20 * dpiScale), , ahk_id %g_mbInstDDLHwnd%
+        SendMessage, 0x1701, %instVis%, 0, , ahk_id %g_mbInstDDLHwnd%
+        SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbInstDDLHwnd%
+    }
+    if (g_mbModeDDLHwnd) {
+        SendMessage, 0x0153, -1, % Round(18 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
+        SendMessage, 0x0153, 0, % Round(20 * dpiScale), , ahk_id %g_mbModeDDLHwnd%
+        SendMessage, 0x1701, 2, 0, , ahk_id %g_mbModeDDLHwnd%
+        SendMessage, 0x0160, % Round(268 * dpiScale), 0, , ahk_id %g_mbModeDDLHwnd%
+    }
     padPx := Round(6 * dpiScale)
     if (g_mbDelayHwnd)
         SendMessage, 0x00D3, 3, (padPx << 16) | padPx, , ahk_id %g_mbDelayHwnd%
