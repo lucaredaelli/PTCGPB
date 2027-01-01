@@ -38,6 +38,7 @@ global g_BattleAllTitles := {}
 global g_Running := false
 global g_Paused := false
 global g_StopRequested := false
+global g_StopAfterRun := false
 global g_PlanRuns := []
 global g_PlanFingerprint := ""
 global g_RunMode := "plan"
@@ -739,13 +740,22 @@ MainBGuiClose:
     Goto, MainBForceExit
 
 MainBForceExit:
+    MB_ExitCleanly()
+return
+
+MB_ExitCleanly() {
+    global g_Running, g_EnableSpeed3x, g_TargetInstance, g_StopRequested, g_StopAfterRun, g_Paused, g_DataDir, g_pToken
+    if (g_Running && g_EnableSpeed3x)
+        MB_SetGameSpeed(g_TargetInstance, 1)
     g_StopRequested := true
+    g_StopAfterRun := false
     g_Paused := false
     MB_HideOverlay()
     SafeFileDelete(g_DataDir . "\_screen.png")
     if (g_pToken)
         Gdip_Shutdown(g_pToken)
     ExitApp
+}
 
 ;===============================================================================
 ; 3-Tier Docked MuMu HUD: Toolbar + Status Bar + Metrics/Shinedust Bar
@@ -1107,20 +1117,32 @@ MB_RefreshOverlayUptime() {
 }
 
 MB_SyncHudButtons() {
-    global g_Running, g_Paused, g_EnableSpeed3x, g_mbToolbarHwnd
+    global g_Running, g_Paused, g_StopAfterRun, g_EnableSpeed3x, g_mbToolbarHwnd
     if (!g_mbToolbarHwnd || !DllCall("IsWindow", "Ptr", g_mbToolbarHwnd))
         return
     if (!g_Running) {
         GuiControl, MainBToolbar:, HudBtnPause, Start
         Ui_SetButtonAccent("MainBToolbar", "HudBtnPause", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+        GuiControl, MainBToolbar:, HudBtnStop, Stop
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
+        GuiControl, MainBToolbar:Disable, HudBtnStop
+    } else if (g_StopAfterRun) {
+        GuiControl, MainBToolbar:, HudBtnPause, Pause
+        Ui_ClearButtonAccent("MainBToolbar", "HudBtnPause")
+        GuiControl, MainBToolbar:, HudBtnStop, Stopping
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnStop", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
         GuiControl, MainBToolbar:Disable, HudBtnStop
     } else if (g_Paused) {
         GuiControl, MainBToolbar:, HudBtnPause, Resume
         Ui_SetButtonAccent("MainBToolbar", "HudBtnPause", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
+        GuiControl, MainBToolbar:, HudBtnStop, Stop
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         GuiControl, MainBToolbar:Enable, HudBtnStop
     } else {
         GuiControl, MainBToolbar:, HudBtnPause, Pause
         Ui_ClearButtonAccent("MainBToolbar", "HudBtnPause")
+        GuiControl, MainBToolbar:, HudBtnStop, Stop
+        Ui_SetButtonAccent("MainBToolbar", "HudBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         GuiControl, MainBToolbar:Enable, HudBtnStop
     }
     GuiControl, MainBToolbar:, HudBtnSpeed, % g_EnableSpeed3x ? "3x" : "1x"
@@ -1176,9 +1198,14 @@ MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW) {
 }
 
 MB_UpdateOverlay(line1, line2 := "", dotHex := "4ADE80") {
-    global g_TargetInstance, g_mbOverlayVisible
+    global g_TargetInstance, g_mbOverlayVisible, g_StopAfterRun
     global g_mbOverlayDotHwnd, g_mbOverlayLine1Hwnd, g_mbOverlayLine2Hwnd
     global g_mbOverlayLastDot, g_mbOverlayLastL1, g_mbOverlayLastL2
+
+    if (g_StopAfterRun && dotHex != "E06C75") {
+        dotHex := "E5C07B"
+        line2 := "Stopping after win"
+    }
 
     ownerHwnd := MB_GetMuMuTopHwnd(g_TargetInstance)
     if (!ownerHwnd) {
@@ -3530,7 +3557,7 @@ AdvancePostVictoryToLobby(serial, kind, timeoutSec := 65, ByRef failReason := ""
 
 ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false, ByRef outLandedInPrep := false) {
     global g_PrefsPath, g_Pkg, g_AdbExe, g_LastPushedHex, g_FarmWins, g_mbHudDeckLabel
-    global g_EnableSpeed3x, g_TargetInstance
+    global g_EnableSpeed3x, g_TargetInstance, g_StopAfterRun
     errMsg := ""
     outLandedInPrep := false
 
@@ -3736,7 +3763,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
         return false
     }
 
-    if (delaySec > 0) {
+    if (delaySec > 0 && !g_StopAfterRun) {
         ms := delaySec * 1000
         endTick := A_TickCount + ms
         while (A_TickCount < endTick && WaitPausedOrStop())
@@ -3747,7 +3774,7 @@ ExecuteFastRun(serial, runObj, delaySec, ByRef errMsg := "", isFarmMode := false
 
 RunExpertRandomFarm() {
     global g_TargetSerial, g_TargetInstance, g_PlanFingerprint, g_FarmConfig
-    global g_Running, g_Paused, g_StopRequested, g_PrefsPath, g_Pkg
+    global g_Running, g_Paused, g_StopRequested, g_StopAfterRun, g_PrefsPath, g_Pkg
     global g_FarmWins, g_FarmTargetWins, g_FarmStartTick, g_FarmTotalSec, g_FarmRowColors
     global g_FarmAvgSec, g_FarmRph, g_FarmCachedTapY, g_mbHudDeckLabel, g_FarmEventHist
     global g_LastPushedHex, g_EnableSpeed3x
@@ -3794,6 +3821,7 @@ RunExpertRandomFarm() {
     g_Running := true
     g_Paused := false
     g_StopRequested := false
+    g_StopAfterRun := false
     g_FarmWins := 0
     g_FarmTotalSec := 0
     g_FarmAvgSec := 0
@@ -3845,7 +3873,7 @@ RunExpertRandomFarm() {
     lastErr := ""
 
     try {
-        while (WaitPausedOrStop() && (targetWins = 0 || g_FarmWins < targetWins)) {
+        while (WaitPausedOrStop() && !g_StopAfterRun && (targetWins = 0 || g_FarmWins < targetWins)) {
             runStartTick := A_TickCount
             targetLabel := (targetWins > 0) ? ((g_FarmWins + 1) . "/" . targetWins) : ("#" . (g_FarmWins + 1))
             SetStatus("Farming win " . targetLabel . ": " . g_FarmConfig.title . " [" . g_FarmConfig.skelName . "]", "7AA2F7")
@@ -3901,6 +3929,10 @@ RunExpertRandomFarm() {
             }
 
             if (stepErr != "") {
+                if (g_StopAfterRun) {
+                    AdbShell(g_TargetSerial, "rm -f " . g_PrefsPath)
+                    break
+                }
                 consecErrors++
                 if (consecErrors >= 3) {
                     UpdateFarmLiveRow("FAIL", g_FarmConfig.title, g_FarmConfig.skelName, stepErr, 0xE06C75)
@@ -3965,6 +3997,8 @@ RunExpertRandomFarm() {
         GuiControl, MainB:, uiBtnPause, Pause
         Ui_ClearButtonAccent("MainB", "uiBtnPause")
         GuiControl, MainB:Disable, uiBtnPause
+        GuiControl, MainB:, uiBtnStop, Stop
+        Ui_SetButtonAccent("MainB", "uiBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         GuiControl, MainB:Disable, uiBtnStop
         GuiControl, MainB:Enable, uiBtnRefresh
         GuiControl, MainB:Enable, uiBtnStart
@@ -3985,6 +4019,8 @@ RunExpertRandomFarm() {
     avgSuffix := (g_FarmWins > 0) ? (", " . Round(g_FarmAvgSec) . "s avg") : ""
     UpdateFarmDustRow(g_FarmConfig, g_FarmWins, g_FarmRph, targetWins)
     MB_RefreshFarmHudMetrics()
+    if (g_StopAfterRun)
+        MB_ExitCleanly()
     if (hadError) {
         SetStatus("Farm error: " . lastErr . " (" . g_FarmWins . " wins" . promoSuffix . dustSuffix . avgSuffix . ")", "E06C75")
         SetStateBadge("ERROR", "E06C75")
@@ -4049,6 +4085,7 @@ OnStart:
     g_Running := true
     g_Paused := false
     g_StopRequested := false
+    g_StopAfterRun := false
     SetStateBadge("RUNNING", "4ADE80")
     GuiControl, MainB:Disable, uiBtnRefresh
     GuiControl, MainB:Disable, uiBtnStart
@@ -4122,6 +4159,8 @@ OnStart:
             MB_SetMetricsPanel({cards: [{label: "RUNS", sub: "", val: okCnt . "/" . g_PlanRuns.Length(), valCol: Ui_RgbToBgr(0x4ADE80)}
                     , {label: "PACE", sub: Round(pAvg) . "s", subCol: Ui_RgbToBgr(0x9AA4B4), val: Round(pRph) . "/h", valCol: Ui_RgbToBgr(0x7AA2F7)}
                     , {label: "ETA", sub: "", val: pEta, valCol: Ui_RgbToBgr(0xE5C07B)}]})
+            if (g_StopAfterRun)
+                break
         }
     } catch e {
         lastErr := "Unexpected error: " . (IsObject(e) ? e.Message : e)
@@ -4136,6 +4175,8 @@ OnStart:
         GuiControl, MainB:, uiBtnPause, Pause
         Ui_ClearButtonAccent("MainB", "uiBtnPause")
         GuiControl, MainB:Disable, uiBtnPause
+        GuiControl, MainB:, uiBtnStop, Stop
+        Ui_SetButtonAccent("MainB", "uiBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         GuiControl, MainB:Disable, uiBtnStop
         GuiControl, MainB:Enable, uiBtnRefresh
         GuiControl, MainB:Enable, uiBtnStart
@@ -4149,6 +4190,8 @@ OnStart:
         MB_SyncHudButtons()
     }
 
+    if (g_StopAfterRun)
+        MB_ExitCleanly()
     if (hadError) {
         SetStatus(lastErr . " (completed " . okCnt . "/" . g_PlanRuns.Length() . ")", "E06C75")
         SetStateBadge("ERROR", "E06C75")
@@ -4190,16 +4233,22 @@ OnPause:
 return
 
 OnStop:
-    if (!g_Running)
+    if (!g_Running || g_StopAfterRun)
         return
-    g_StopRequested := true
-    g_Paused := false
-    MB_UptimeSetPaused(false)
-    GuiControl, MainB:, uiBtnPause, Pause
-    Ui_ClearButtonAccent("MainB", "uiBtnPause")
-    SetStateBadge("STOPPING", "E06C75")
-    SetStatus("Stop requested.", "E06C75")
-    MB_UpdateOverlay("Stopping", (g_RunMode = "farm") ? g_mbHudDeckLabel : "Waiting for current step", "E06C75")
+    g_StopAfterRun := true
+    if (g_Paused) {
+        g_Paused := false
+        MB_UptimeSetPaused(false)
+        GuiControl, MainB:, uiBtnPause, Pause
+        Ui_ClearButtonAccent("MainB", "uiBtnPause")
+    }
+    GuiControl, MainB:, uiBtnStop, Stopping
+    GuiControl, MainB:Disable, uiBtnStop
+    Ui_SetButtonAccent("MainB", "uiBtnStop", 0x6E5625, 0x85682D, 0x57431D, 0xE5C07B, 0xF0D290)
+    SetStateBadge("STOPPING", "E5C07B")
+    SetStatus("Stopping after current win...", "E5C07B")
+    curLine1 := (g_mbOverlayLastL1 != "") ? g_mbOverlayLastL1 : "Finishing run"
+    MB_UpdateOverlay(curLine1, "Stopping after win", "E5C07B")
     MB_SyncHudButtons()
 return
 
