@@ -933,7 +933,7 @@ IsFriendProfileDetailsOpen() {
         || FindOrLoseImage("Profile_TrophyStandIconInProfile", 0, , , true)
 }
 
-RecoverWrongScreenBeforeFriendIDInput(context := "") {
+RecoverWrongScreenBeforeFriendIDInput(context := "", genericBackAttempt := 0) {
     ctx := (context != "") ? " | " . context : ""
 
     if (IsFriendSearchInputReady())
@@ -997,10 +997,19 @@ RecoverWrongScreenBeforeFriendIDInput(context := "") {
         return true
     }
 
-    LogInfo("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
-    adbClick_wbb(143, 507)
+    backStep := Mod(genericBackAttempt, 4)
+    if (backStep = 2) {
+        LogInfo("FriendAdd recovery: not on OK2/search/list, sending KEYCODE_BACK" . ctx)
+        adbInputEvent("4")
+    } else if (backStep = 3) {
+        LogInfo("FriendAdd recovery: not on OK2/search/list, tapping upper backdrop" . ctx)
+        adbClick_wbb(143, 120)
+    } else {
+        LogInfo("FriendAdd recovery: not on OK2/search/list, pressing back" . ctx)
+        adbClick_wbb(143, 507)
+    }
     Delay(0.75)
-    return true
+    return 2
 }
 
 FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
@@ -1011,12 +1020,17 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
 
     navTime := 0
     focusTime := 0
+    genericBackAttempts := 0
     start := A_TickCount
     wasRecovered := false
     ctx := (context != "") ? " | " . context : ""
 
     Loop {
-        recoveredThisPass := RecoverWrongScreenBeforeFriendIDInput(context)
+        recoveredThisPass := RecoverWrongScreenBeforeFriendIDInput(context, genericBackAttempts)
+        if (recoveredThisPass = 2)
+            genericBackAttempts++
+        else
+            genericBackAttempts := 0
         if (recoveredThisPass)
             wasRecovered := true
 
@@ -1026,6 +1040,16 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
             adbClick_wbb(138, 265)
             Delay(0.25)
             return true
+        }
+
+        if ((focusTime || navTime || wasRecovered)
+            && (smCheckFn := Func("Error_CheckSpeedModStuckOpen"))
+            && smCheckFn.Call(DllCall("GetTickCount64", "Int64"))) {
+            focusTime := 0
+            navTime := 0
+            wasRecovered := true
+            Sleep, 150
+            continue
         }
 
         if (IsFriendSearchDialogOpen()) {
