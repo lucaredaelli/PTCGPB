@@ -25,6 +25,7 @@
 
     moveSeriesScreen() {
         global session
+        prof := Prof_Scope(A_ThisFunc)
 
         ; Number of tab steps away from the A series tab.
         seriesSteps := {"A":0, "B":1, "C":2, "SP": 4}
@@ -48,11 +49,12 @@
 
         Loop, % seriesSteps[this.seriesType] {
             adbClick_wbb(74, 458)
-            Delay(3)
+            Delay(1.3)
         }
     }
 
     expansionScreenDrag(){
+        prof := Prof_Scope(A_ThisFunc)
         if(this.dragType = 0)
             return
 
@@ -82,27 +84,30 @@
 
     tapPackPreviewUntilPointsGone() {
         global session
+        prof := Prof_Scope(A_ThisFunc)
 
         this.getHourglassDetailTapCoords(tapX, tapY)
 
         session.set("failSafe", A_TickCount)
         failSafeTime := 0
         Loop {
-            Delay(1)
             if(FindOrLoseImage("Pack_PackPointButton", 0, failSafeTime))
                 break
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             if (failSafeTime >= 45)
                 return false
+            Sleep, 45
         }
 
         session.set("failSafe", A_TickCount)
         failSafeTime := 0
         Loop {
             adbClick_wbb(tapX, tapY)
-            Delay(1)
-            if(FindOrLoseImage("Pack_PackPointButton", 1, failSafeTime))
-                return true
+            Loop, 3 {
+                Sleep, 45
+                if(FindOrLoseImage("Pack_PackPointButton", 1, failSafeTime))
+                    return true
+            }
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             if (failSafeTime >= 45)
                 return false

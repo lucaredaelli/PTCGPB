@@ -2,6 +2,7 @@
 
 HomeAndMission(homeonly := 0, completeSecondMisson=false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     Sleep, 250
     Leveled := 0
@@ -97,6 +98,7 @@ HomeAndMission(homeonly := 0, completeSecondMisson=false) {
 ;-------------------------------------------------------------------------------
 ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta := "", isEliteRetry := false) {
     global botConfig, session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!claimDaily && !claimSpecial)
         return {daily: false, special: false, eliteDeckRestart: false}
@@ -2042,6 +2044,7 @@ Missions_DismissPreClaimPopup(logContext := "Missions") {
 
 NavigateToMissions() {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
@@ -2139,14 +2142,14 @@ ClaimDailyOnCurrentTab(claimItems := "", masterGroupId := "") {
             session.set("failSafe", A_TickCount)
             continue
         }
-        Delay(A_Index = 1 ? 0.3 : 1.0)
+        Delay(A_Index = 1 ? 0.25 : 0.5)
         adbClick(174, 427)
-        Delay(0.5)
+        Delay(0.35)
         adbClick(174, 427)
-        Delay(0.6)
+        Delay(0.45)
         if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, 0))
             break
-        if (IsObject(claimItems) && masterGroupId != "" && A_Index >= 3 && Mod(A_Index, 2) = 1) {
+        if (IsObject(claimItems) && masterGroupId != "" && A_Index >= 12 && Mod(A_Index, 6) = 0) {
             recheck := GetPtcgpbMissionClaims(1)
             if (IsObject(recheck) && recheck.ok && !recheck.byGroup.HasKey(masterGroupId)) {
                 session.set("lastMissionClaimsRecheck", {tick: A_TickCount, data: recheck})
@@ -2666,6 +2669,7 @@ Missions_EnsureListTab() {
 
 Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets) {
     global botConfig
+    prof := Prof_Scope(A_ThisFunc)
 
     cfgDelay := (IsObject(botConfig) && (botConfig.get("Delay") + 0) > 0) ? (botConfig.get("Delay") + 0) : 150
     listStableMs := Max(1200, cfgDelay * 8)
@@ -2720,7 +2724,7 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
 
         if (elapsedMs >= 2000)
             CreateStatusMessage("Waiting for Missions tab...(" . (elapsedMs // 1000) . "/" . (maxWaitMs // 1000) . " seconds)")
-        Sleep, 200
+        Sleep, 60
     }
 }
 

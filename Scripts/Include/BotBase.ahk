@@ -772,7 +772,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     EnterFavouritePackFromHome()
                 }
                 if(!session.get("cantOpenMorePacks")) {
-                    bal := GetPtcgpbBalances()
+                    bal := GetPtcgpbBalances(2, 5000)
                     if (IsObject(bal) && bal.ok && bal.packHourglasses < 11) {
                         LogInfo("Extra pack: only " . bal.packHourglasses . " pack hourglasses, skipping")
                         session.set("cantOpenMorePacks", 1)
@@ -791,7 +791,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                 GoToMain()
                 doSpecial := (botConfig.get("claimSpecialMissions") = 1)
                 ClaimAllMissionRewards(true, doSpecial, accountMeta)
-                bal := GetPtcgpbBalances()
+                bal := GetPtcgpbBalances(2, 8000)
                 if (IsObject(bal) && bal.ok && bal.packHourglasses < 11) {
                     LogInfo("Extra pack: only " . bal.packHourglasses . " pack hourglasses after Daily, skipping")
                     session.set("cantOpenMorePacks", 1)
@@ -1293,7 +1293,7 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
     messageTime := 0
     firstTime := true
     Loop { ; Main loop
-        Sleep, 100
+        Sleep, 45
         if(click) {
             ElapsedClickTime := A_TickCount - clickTime
             if(ElapsedClickTime > sleepTime) {
@@ -2045,9 +2045,19 @@ GoToMain() {
         if(FindOrLoseImage("Common_CloseAlertWindowInMain", 0, failSafeTime, , true) && FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, failSafeTime, , true)){
             Loop, {
                 adbInputEvent("111") ;send ESC
-                Delay(3)
-
-                if(FindOrLoseImage("Common_ShopButtonInMain", 0, failSafeTime))
+                escPollStart := A_TickCount
+                shopFound := false
+                Loop {
+                    Sleep, 45
+                    failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+                    if(FindOrLoseImage("Common_ShopButtonInMain", 0, failSafeTime)) {
+                        shopFound := true
+                        break
+                    }
+                    if ((A_TickCount - escPollStart) >= 450)
+                        break
+                }
+                if (shopFound)
                     break
             }
             break
@@ -2081,9 +2091,9 @@ GoToMain() {
         }
 
         waitStart := A_TickCount
-        pollStep := FastScreenCaptureEnabled() ? 80 : 150
-        Sleep, 120
-        while ((A_TickCount - waitStart) < 600) {
+        pollStep := FastScreenCaptureEnabled() ? 45 : 120
+        Sleep, 60
+        while ((A_TickCount - waitStart) < 320) {
             if ((FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true) && FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true))
                 || FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true))
                 break
@@ -2116,7 +2126,7 @@ GiftPostRunNeedsHomeUi(postRunHomeWorkDone := false) {
         && !(method = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum"))
         && method != "Inject Rewards"
         && method != "Rename Account") {
-        bal := GetPtcgpbBalances()
+        bal := GetPtcgpbBalances(2, 4000)
         if (!(IsObject(bal) && bal.ok && bal.packHourglasses < 12))
             return true
     }

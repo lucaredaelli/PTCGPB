@@ -6,6 +6,7 @@
 ;-------------------------------------------------------------------------------
 GoToShopFromHome(timeoutSeconds := 20) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)) {
         LogDebug("GoToShopFromHome: Home not detected, moving to Main first")
@@ -43,11 +44,11 @@ GoToShopFromHome(timeoutSeconds := 20) {
     failSafeTime := 0
     lastTap := 0
     Loop {
-        if (lastTap = 0 || (A_TickCount - lastTap > 8000 && FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))) {
+        if (lastTap = 0 || (A_TickCount - lastTap > 2000 && FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true) && FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, 0, , true))) {
             adbClick_wbb(207, 391)
             lastTap := A_TickCount
         }
-        Delay(1)
+        Delay(0.4)
 
         ; The Home "Shop" label is gone once the shop page is open.
         if (FindOrLoseImage("Common_ShopButtonInMain", 1, 0, , true)) {
@@ -74,6 +75,7 @@ GoToShopFromHome(timeoutSeconds := 20) {
 ;-------------------------------------------------------------------------------
 ClaimShopDailyGift(loadTimeoutSeconds := 60, purchaseTimeoutSeconds := 30) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!GoToShopFromHome())
         return false

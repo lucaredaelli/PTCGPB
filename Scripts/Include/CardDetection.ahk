@@ -592,11 +592,14 @@ CardDetection_CreateSyntheticImage(cards, highlightIds, maxCols) {
 
 ; Posts a pack result to the S4T webhook unless silent mode is on or no webhook is set.
 ; wishlistMatches may be "" when wishlist matches are not part of the message.
-CardDetection_SendS4TDiscord(title, emoji, packName, packDetailsMessage, wishlistMatches, accountFileName, screenShot, savedXmlPath, footer := "") {
+CardDetection_SendS4TDiscord(title, emoji, packName, packDetailsMessage, wishlistMatches, accountFileName, screenShot, savedXmlPath, footer := "", deleteScreenShotAfterSend := false) {
     global botConfig, session
 
-    if (botConfig.get("s4tSilent") || !botConfig.get("s4tDiscordWebhookURL"))
+    if (botConfig.get("s4tSilent") || !botConfig.get("s4tDiscordWebhookURL")) {
+        if (deleteScreenShotAfterSend && screenShot && FileExist(screenShot))
+            FileDelete, %screenShot%
         return
+    }
 
     discordMessage := S4T_BuildDiscordHeader(title, session.get("scriptName"), session.get("packsInPool"), packName, emoji) . "\n"
     if (packDetailsMessage != "")
@@ -611,7 +614,14 @@ CardDetection_SendS4TDiscord(title, emoji, packName, packDetailsMessage, wishlis
     if (botConfig.get("s4tSendAccountXml") && savedXmlPath && FileExist(savedXmlPath))
         xmlFileToSend := savedXmlPath
 
-    LogToDiscord(discordMessage, screenShot, true, xmlFileToSend,, botConfig.get("s4tDiscordWebhookURL"), botConfig.get("s4tDiscordUserId"))
+    deletePath := (deleteScreenShotAfterSend && screenShot != "") ? screenShot : ""
+    if (IsFunc("LogToDiscordAsync")) {
+        LogToDiscordAsync(discordMessage, screenShot, true, xmlFileToSend, "", botConfig.get("s4tDiscordWebhookURL"), botConfig.get("s4tDiscordUserId"), deletePath)
+    } else {
+        LogToDiscord(discordMessage, screenShot, true, xmlFileToSend,, botConfig.get("s4tDiscordWebhookURL"), botConfig.get("s4tDiscordUserId"))
+        if (deletePath != "" && FileExist(deletePath))
+            FileDelete, %deletePath%
+    }
 }
 
 FoundTradeable(found3Dmnd := 0, found4Dmnd := 0, found1Star := 0, foundGimmighoul := 0, foundCrown := 0, foundImmersive := 0, foundShiny1Star := 0, foundShiny2Star := 0, foundTrainer := 0, foundRainbow := 0, foundFullArt := 0, foundRGB := 0) {
@@ -745,11 +755,8 @@ CheckCardsSimple(result) {
 
         openPack := session.get("openPack")
         packName := (openPack != "") ? openPack : pack
-        CardDetection_SendS4TDiscord("Gift Pack Opening results", Chr(0x1F381), packName, packDetailsMessage, wishlistMatches, accountFileName, synthScreenShot, savedXmlPath, "\n")
-
-        ; Delete synthetic image after sending
-        if (synthScreenShot && !botConfig.get("s4tKeepSyntheticScreenshots") && FileExist(synthScreenShot))
-            FileDelete, %synthScreenShot%
+        deleteSynth := (synthScreenShot != "" && !botConfig.get("s4tKeepSyntheticScreenshots"))
+        CardDetection_SendS4TDiscord("Gift Pack Opening results", Chr(0x1F381), packName, packDetailsMessage, wishlistMatches, accountFileName, synthScreenShot, savedXmlPath, "\n", deleteSynth)
     }
 }
 
@@ -822,11 +829,8 @@ FoundTradeableNew(foundCards, pack := "", cards := "", rarity := "", isTenPackOp
     LogInfo(logMessage)
 
     headerTitle := isTenPackOpening ? "10-Packs Opening results" : "Pack Opening results"
-    CardDetection_SendS4TDiscord(headerTitle, Chr(0x1F4E6), packName, packDetailsMessage, wishlistMatches, accountFileName, screenShot, savedXmlPath)
-
-    ; Delete synthetic image after sending (avoids accumulating screenshots on disk)
-    if (isSyntheticImage && !botConfig.get("s4tKeepSyntheticScreenshots") && screenShot && FileExist(screenShot))
-        FileDelete, %screenShot%
+    deleteSynth := (isSyntheticImage && !botConfig.get("s4tKeepSyntheticScreenshots") && screenShot != "")
+    CardDetection_SendS4TDiscord(headerTitle, Chr(0x1F4E6), packName, packDetailsMessage, wishlistMatches, accountFileName, screenShot, savedXmlPath, "", deleteSynth)
 
     return
 }

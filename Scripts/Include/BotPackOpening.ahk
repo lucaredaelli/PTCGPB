@@ -59,6 +59,7 @@ FindHourglassOpenConfirmationClosed(tenPackOpening, failSafeTime) {
 
 WaitForPackPointButtonFromHome(clickX, clickY, context := "") {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
@@ -213,6 +214,7 @@ RecoverPackOpeningToMainIfNeeded(caller := "") {
 
 SelectPack(HG := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     if(HG = "HGPack" || HG = "HGPack10" || HG = "HGSpecial")
         session.set("packOpeningRecoveryPack", HG)
@@ -513,6 +515,7 @@ SelectPack(HG := false) {
 
 PackOpening(tenPackOpening := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
     if (isTerminatePTCGPHelperApp()) {
         InitPackOpening()
     }
@@ -662,6 +665,7 @@ PackOpening(tenPackOpening := false) {
 
 HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
     global botConfig, session
+    prof := Prof_Scope(A_ThisFunc)
     if (isTerminatePTCGPHelperApp()) {
         InitPackOpening()
     }
@@ -879,7 +883,7 @@ WaitForPostPackScreen(needles, lastClicked, lastClickTick, failSafeTime, logCont
 
     maxMs := botConfig.get("Delay") * 4
     sameButtonGapMs := 600
-    pollMs := 150
+    pollMs := 50
     startTick := A_TickCount
     found := ""
     Loop {
@@ -954,6 +958,7 @@ ReceiveGift_AnalyzePresents(presentInfo) {
 
 ReceiveGiftExtended(ignoreRFlag := false) {
     global session, receivedGiftOnly
+    prof := Prof_Scope(A_ThisFunc)
 
     if (!ignoreRFlag && HasFlagInMetadata(session.get("accountFileName"), "R"))
         return false

@@ -54,6 +54,7 @@ WonderPick_ConfirmButtonState() {
 ; Returns 0..5, or -1 if the window/bitmap cannot be captured.
 WonderPick_ReadListStamina() {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     hwnd := getMuMuHwnd(session.get("winTitle"))
     if (!hwnd)
@@ -95,6 +96,7 @@ WonderPick_ReadListStamina() {
 ; Populates outSlotX/outSlotY inside the slot tray above the pill and outIsCost1.
 WonderPick_FindVisibleSlot(preferCost1 := false, ByRef outSlotX := "", ByRef outSlotY := "", ByRef outIsCost1 := false) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     outSlotX := ""
     outSlotY := ""
@@ -237,6 +239,7 @@ WonderPick_FindVisibleSlot(preferCost1 := false, ByRef outSlotX := "", ByRef out
 ; Step through post-pick reveal/dex/results/thanks screens back to the Wonder Pick list.
 WonderPick_ReturnToList(timeoutSec := 45) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     startTick := A_TickCount
     Loop {
@@ -245,7 +248,7 @@ WonderPick_ReturnToList(timeoutSec := 45) {
             return false
 
         if (FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true)) {
-            Sleep, 800
+            Sleep, 350
             if (FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true))
                 return true
         }
@@ -289,7 +292,21 @@ WonderPick_ReturnToList(timeoutSec := 45) {
         }
 
         adbInputEvent("111")
-        DelayH(1500)
+        wpRetPollStart := A_TickCount
+        while ((A_TickCount - wpRetPollStart) < 500) {
+            Sleep, 60
+            if (FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true)
+                || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true)
+                || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true)
+                || FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true)
+                || FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, 0, , true)
+                || FindOrLoseImage("Next2", 0, 0, , true)
+                || FindOrLoseImage("NextPromo", 0, 0, , true)
+                || FindOrLoseImage("Common_PopupXButtonInMain", 0, 0, , true)
+                || FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true)
+                || FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))
+                break
+        }
         elapsedSec := (A_TickCount - startTick) // 1000
         if (elapsedSec >= timeoutSec)
             return false
@@ -299,6 +316,7 @@ WonderPick_ReturnToList(timeoutSec := 45) {
 
 WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
     global session, botConfig
+    prof := Prof_Scope(A_ThisFunc)
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
@@ -331,7 +349,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
             }
             if (A_Index <= maxScrollSteps) {
                 adbSwipe("270 720 270 280 350")
-                Sleep, 1000
+                Sleep, 550
             }
         }
         if (!foundCost1) {
@@ -414,7 +432,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                             }
                             if (A_Index <= maxScrollSteps) {
                                 adbSwipe("270 720 270 280 350")
-                                Sleep, 1000
+                                Sleep, 550
                             }
                         }
                         if (foundCost1) {
@@ -431,8 +449,13 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                 }
                 if (btnState = "ok") {
                     adbClick_wbb(198, 456)
-                    Delay(3)
                     SetGameSpeed(3)
+                    okPollStart := A_TickCount
+                    while ((A_TickCount - okPollStart) < 450) {
+                        Sleep, 50
+                        if (FindOrLoseImage("WonderPick_SelectCards", 0, 0, , true))
+                            break
+                    }
                 }
             }
             if (FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime))
@@ -443,7 +466,12 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                 offListNoModalTicks := 0
             }
         }
-        Delay(1)
+        Loop, 3 {
+            Sleep, 50
+            if (FindOrLoseImage("WonderPick_SelectCards", 0, 0, , true)
+                || FindOrLoseImage("WonderPick_EnergyStatusAfterSelect", 0, 0, , true))
+                break
+        }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for WonderPick`n(" . failSafeTime . "/45 seconds)")
         if (failSafeTime > 45) {
@@ -456,7 +484,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
     SetGameSpeed(3)
 
     if (!pickAlreadyRevealed) {
-        Sleep, 300
+        Sleep, 140
         if(botConfig.get("slowMotion"))
             Sleep, 3000
         session.set("failSafe", A_TickCount)
@@ -467,10 +495,16 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
                 break
             }
             adbClick_wbb(183, 350) ; click card
-            if(FindOrLoseImage("WonderPick_SelectCards", 1, failSafeTime)) {
-                break
+            cardCleared := false
+            Loop, 3 {
+                Sleep, 45
+                if(FindOrLoseImage("WonderPick_SelectCards", 1, failSafeTime)) {
+                    cardCleared := true
+                    break
+                }
             }
-            Delay(1)
+            if (cardCleared)
+                break
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
             CreateStatusMessage("Waiting for Card`n(" . failSafeTime . "/45 seconds)")
         }
@@ -496,6 +530,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
 
 DoWonderPickOnly(maxPicks := 1, setFlagOnSuccess := true) {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     maxPicks := maxPicks + 0
     if (maxPicks < 1)
@@ -556,6 +591,7 @@ DoWonderPickOnly(maxPicks := 1, setFlagOnSuccess := true) {
 
 DoWonderPick() {
     global session
+    prof := Prof_Scope(A_ThisFunc)
 
     FindImageAndClick("Common_ShopButtonInMain", 40, 515) ;click until at main menu
 

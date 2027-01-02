@@ -428,7 +428,7 @@ AddFriends(renew := false, getFC := false) {
                 inputAlreadyCleared := false
                 continue
             }
-            if (!FindFriendIDInputAndClick(1000, "next ID " . (friendIDIdx + 1) . "/" . n))
+            if (!FindFriendIDInputAndClick(200, "next ID " . (friendIDIdx + 1) . "/" . n))
                 break
             EraseInput(friendIDIdx, n, true)
             inputAlreadyCleared := (FindOrLoseImage("Friend_InputFormBlank", 0, 0, , true)
@@ -441,13 +441,29 @@ AddFriends(renew := false, getFC := false) {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop, {
+        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         if (IsSocialTabActiveOnHub(failSafeTime))
             break
         adbClick_wbb(143, 518)
-        Delay(3)
-        if(IsSocialTabActiveOnHub(failSafeTime))
+        exitPollStart := A_TickCount
+        exitState := 0
+        Loop {
+            Sleep, 70
+            failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+            if (IsSocialTabActiveOnHub(failSafeTime)) {
+                exitState := 1
+                break
+            }
+            if (FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime)) {
+                exitState := 2
+                break
+            }
+            if ((A_TickCount - exitPollStart) >= 450)
+                break
+        }
+        if (exitState = 1)
             break
-        else if(FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime))
+        else if (exitState = 2)
             adbClick_wbb(80, 365)
     }
 
@@ -512,7 +528,19 @@ AddFriends(renew := false, getFC := false) {
                 adbClick_wbb(40, 516)
                 Delay(0.1)
                 adbClick_wbb(175, 445)
-                DelayH(500)
+                homePollStart := A_TickCount
+                homeReady := false
+                Loop {
+                    Sleep, 60
+                    if (FindOrLoseImage("Friend_BottomDarkHomeIcon", 0)) {
+                        homeReady := true
+                        break
+                    }
+                    if ((A_TickCount - homePollStart) >= 500)
+                        break
+                }
+                if (homeReady)
+                    break
             }
         }
         ;FindImageAndClick("Friend_BottomDarkHomeIcon", 40, 516, , 500)
@@ -653,7 +681,19 @@ RemoveFriends(allowStopExit := true) {
                 }
             }
         }
-        Sleep, 500
+        socPollStart := A_TickCount
+        socReady := false
+        Loop {
+            Sleep, 60
+            if (IsSocialTabActiveOnHub(failSafeTime)) {
+                socReady := true
+                break
+            }
+            if ((A_TickCount - socPollStart) >= 500)
+                break
+        }
+        if (socReady)
+            break
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for Social`n(" . failSafeTime . "/90 seconds)")
         writeLastActivityEpoch(session.get("scriptName"), 4000)
@@ -691,7 +731,7 @@ RemoveFriends(allowStopExit := true) {
                 break
             if ((A_TickCount - clearPollStart) >= 800)
                 break
-            Sleep, 100
+            Sleep, 45
         }
         if (confirmClicked) {
             postClearStart := A_TickCount
@@ -702,7 +742,7 @@ RemoveFriends(allowStopExit := true) {
                     break
                 if ((A_TickCount - postClearStart) >= 600)
                     break
-                Sleep, 100
+                Sleep, 45
             }
         }
 
@@ -735,7 +775,7 @@ RemoveFriends(allowStopExit := true) {
             clickTick := A_TickCount
             loopDone := false
             Loop {
-                Sleep, 70
+                Sleep, 40
                 if(FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime)){
                     accepted := true
                     loopDone := true
@@ -782,7 +822,7 @@ RemoveFriends(allowStopExit := true) {
                 remStart := A_TickCount
                 remDone := false
                 Loop {
-                    Sleep, 70
+                    Sleep, 40
                     if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0)) {
                         remDone := true
                         break
@@ -817,7 +857,7 @@ RemoveFriends(allowStopExit := true) {
             pollStart := A_TickCount
             backDone := false
             Loop {
-                Sleep, 70
+                Sleep, 40
                 if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
                     Sleep, 1000
                     adbClick(38, 460)
@@ -1087,7 +1127,7 @@ FindFriendIDInputAndClick(sleepTimeMs := "", context := "") {
             return false
         }
 
-        Sleep, 100
+        Sleep, 45
     }
 }
 
@@ -1106,7 +1146,7 @@ SubmitFriendIDSearch(value, num := 0, total := 0, alreadyCleared := false) {
             adbInput(value)
             Delay(0.28)
         } else {
-            FindFriendIDInputAndClick(1000, "submit index=" . num)
+            FindFriendIDInputAndClick(200, "submit index=" . num)
             adbInputEvent("123") ; KEYCODE_MOVE_END
             adbInputEvent("59 122 67") ; Shift + Home + Backspace
             Delay(0.25)
@@ -1356,6 +1396,8 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
                 break
         }
         else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
+            if (!isKeepSearch)
+                break
             ; If friends list screen: Click Search button
             adbClick_wbb(240, 120)
             Delay(1)

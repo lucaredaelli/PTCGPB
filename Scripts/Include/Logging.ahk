@@ -774,6 +774,98 @@ LogToDiscord(message, screenshotFile := "", ping := false, xmlFile := "", screen
     }
 }
 
+; Fire-and-forget Discord webhook delivery for non-blocking hot paths (e.g. S4T packs).
+; Uses curl's built-in retries and deletes temp payload + optional deleteAfterSend file once curl exits.
+LogToDiscordAsync(message, screenshotFile := "", ping := false, xmlFile := "", screenshotFile2 := "", altWebhookURL := "", altUserId := "", deleteAfterSend := "") {
+    profile := GetActiveDiscordProfile()
+    discordPing := ""
+
+    if (ping) {
+        userId := (altUserId ? altUserId : profile.userId)
+        if (userId)
+            discordPing := "<@" . userId . "> "
+        discordFriends := ReadFile("discord")
+        if (discordFriends) {
+            for index, value in discordFriends {
+                if (value = "" || value = userId)
+                    continue
+                discordPing .= "<@" . value . "> "
+            }
+        }
+    }
+
+    webhookURL := (altWebhookURL ? altWebhookURL : profile.webhookURL)
+    if (webhookURL = "") {
+        if (!altWebhookURL)
+            LogMissingDiscordWebhook(profile.name)
+        if (deleteAfterSend != "" && FileExist(deleteAfterSend))
+            FileDelete, %deleteAfterSend%
+        return false
+    }
+
+    discordTraceId := CreateDiscordTraceId()
+    if (!IsDiscordWebhookURLWellFormed(webhookURL)) {
+        LogToFile("Discord async send skipped | trace=" . discordTraceId . " | reason=webhook is not a URL | webhook=" . RedactDiscordWebhookURL(webhookURL), "Discord.txt")
+        if (deleteAfterSend != "" && FileExist(deleteAfterSend))
+            FileDelete, %deleteAfterSend%
+        return false
+    }
+
+    payloadFile := CreateDiscordPayloadFile(discordPing . message)
+    if (payloadFile = "") {
+        LogToFile("Discord async send failed before curl | trace=" . discordTraceId . " | reason=could not create payload file | webhook=" . RedactDiscordWebhookURL(webhookURL), "Discord.txt")
+        if (deleteAfterSend != "" && FileExist(deleteAfterSend))
+            FileDelete, %deleteAfterSend%
+        return false
+    }
+
+    curlChar := StrReplace(GetDiscordCurlBaseCommand(), "--retry 2", "--retry 3 --retry-all-errors")
+    curlCommand := curlChar . "-F ""payload_json=<" . payloadFile . ";type=application/json;charset=UTF-8"" "
+
+    sendScreenshot1 := screenshotFile != "" && FileExist(screenshotFile)
+    sendScreenshot2 := screenshotFile2 != "" && FileExist(screenshotFile2)
+    sendXmlFile := xmlFile != "" && FileExist(xmlFile)
+    if (sendScreenshot1 + sendScreenshot2 + sendXmlFile > 1) {
+        fileIndex := 0
+        if (sendScreenshot1) {
+            fileIndex++
+            curlCommand .= "-F ""file" . fileIndex . "=@" . screenshotFile . """ "
+        }
+        if (sendScreenshot2) {
+            fileIndex++
+            curlCommand .= "-F ""file" . fileIndex . "=@" . screenshotFile2 . """ "
+        }
+        if (sendXmlFile) {
+            fileIndex++
+            curlCommand .= "-F ""file" . fileIndex . "=@" . xmlFile . """ "
+        }
+    } else if (sendScreenshot1 + sendScreenshot2 + sendXmlFile = 1) {
+        if (sendScreenshot1)
+            curlCommand .= "-F ""file=@" . screenshotFile . """ "
+        else if (sendScreenshot2)
+            curlCommand .= "-F ""file=@" . screenshotFile2 . """ "
+        else if (sendXmlFile)
+            curlCommand .= "-F ""file=@" . xmlFile . """ "
+    }
+    curlCommand .= """" . webhookURL . """"
+
+    shellCmd := curlCommand . " & del /f /q """ . payloadFile . """"
+    if (deleteAfterSend != "" && FileExist(deleteAfterSend))
+        shellCmd .= " & del /f /q """ . deleteAfterSend . """"
+
+    LogDebug("Discord async dispatch | trace=" . discordTraceId . " | webhook=" . RedactDiscordWebhookURL(webhookURL) . " | messageLen=" . StrLen(message), "Discord.txt")
+    Run, %ComSpec% /c "%shellCmd%",, Hide UseErrorLevel
+    if (ErrorLevel = "ERROR") {
+        FileDelete, %payloadFile%
+        LogWarn("Discord async spawn failed; falling back to sync send", "Discord.txt")
+        LogToDiscord(message, screenshotFile, ping, xmlFile, screenshotFile2, altWebhookURL, altUserId)
+        if (deleteAfterSend != "" && FileExist(deleteAfterSend))
+            FileDelete, %deleteAfterSend%
+        return false
+    }
+    return true
+}
+
 GetDiscordCurlBaseCommand() {
     proxyEnabled := false
     proxyServer := ""
@@ -858,8 +950,10 @@ CreateDiscordTraceId() {
 }
 
 CreateDiscordPayloadFile(content) {
+    static seq := 0
+    seq++
     payloadJson := "{""content"":""" . DiscordEscapeJson(content) . """}"
-    payloadFile := A_Temp . "\ptcgpb_discord_payload_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".json"
+    payloadFile := A_Temp . "\ptcgpb_discord_payload_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . "_" . seq . ".json"
 
     FileDelete, %payloadFile%
     FileAppend, %payloadJson%, %payloadFile%, UTF-8-RAW
