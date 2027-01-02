@@ -951,12 +951,12 @@ MB_EnsureHudCreated(ovW, dotHex := "4ADE80") {
     Gui, MainBOverlay:Font, s8 Norm c6E7785, Segoe UI
     Gui, MainBOverlay:Add, Text, x%rx% y20 w%rightW% h15 Right +0x80 BackgroundTrans +Hwndg_mbOverlayRight2Hwnd,
 
-    ; Tier 3: Double-Buffered GDI+ KPI Cards (h=56)
+    ; Tier 3: Double-Buffered GDI+ KPI Cards (h=60)
     Gui, MainBMetrics:Destroy
     Gui, MainBMetrics:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale +Hwndg_mbMetricsHwnd
     Gui, MainBMetrics:Margin, 0, 0
     Gui, MainBMetrics:Color, 0B0C0E
-    Gui, MainBMetrics:Add, Text, x0 y0 w%ovW% h56 +Hwndg_mbMetricsCanvasHwnd
+    Gui, MainBMetrics:Add, Text, x0 y0 w%ovW% h60 +Hwndg_mbMetricsCanvasHwnd
     hCanvas := Ui_NormalizeHwnd(g_mbMetricsCanvasHwnd)
     if (hCanvas) {
         g_mbMetricsCanvasHwnd := hCanvas
@@ -1022,27 +1022,49 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 VarSetCapacity(rcLine, 16, 0)
                 NumPut(0, rcLine, 0, "Int"), NumPut(0, rcLine, 4, "Int"), NumPut(cw, rcLine, 8, "Int"), NumPut(1, rcLine, 12, "Int")
                 DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x2E2622))
-                NumPut(ch - 1, rcLine, 4, "Int"), NumPut(ch, rcLine, 12, "Int")
+
+                cardCount := (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.cards) && g_mbMetricsData.cards.Length() > 0)
+                    ? Min(3, g_mbMetricsData.cards.Length())
+                    : 2
+                hasFooter := (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.footer))
+                footerDivY := 41
+
+                if (hasFooter) {
+                    padX := 5
+                    gap := 5
+                    cardY := 3
+                    cardH := 36
+                    NumPut(0, rcLine, 0, "Int"), NumPut(footerDivY, rcLine, 4, "Int"), NumPut(cw, rcLine, 8, "Int"), NumPut(footerDivY + 1, rcLine, 12, "Int")
+                    DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x2E2622))
+                    NumPut(0, rcLine, 0, "Int"), NumPut(footerDivY + 1, rcLine, 4, "Int"), NumPut(cw, rcLine, 8, "Int"), NumPut(ch - 1, rcLine, 12, "Int")
+                    DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x181311))
+                } else {
+                    padX := 5
+                    gap := 4
+                    cardY := 5
+                    cardH := ch - 10
+                }
+                NumPut(0, rcLine, 0, "Int"), NumPut(ch - 1, rcLine, 4, "Int"), NumPut(cw, rcLine, 8, "Int"), NumPut(ch, rcLine, 12, "Int")
                 DllCall("FillRect", "Ptr", dDC, "Ptr", &rcLine, "Ptr", Ui_GetCachedBrush(0x2E2622))
 
-                padX := 4
-                gap := 4
-                cardY := 4
-                cardH := ch - 8
-                availW := cw - padX * 2 - gap * 2
-                weights := (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.weights) && g_mbMetricsData.weights.Length() >= 3)
-                    ? g_mbMetricsData.weights
-                    : [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]
-                wSum := (weights[1] + weights[2] + weights[3])
-                if (wSum <= 0)
-                    wSum := 1.0
+                availW := cw - padX * 2 - gap * (cardCount - 1)
+                useWeights := (IsObject(g_mbMetricsData) && IsObject(g_mbMetricsData.weights) && g_mbMetricsData.weights.Length() >= cardCount)
+                wSum := 0.0
+                if (useWeights) {
+                    Loop, %cardCount%
+                        wSum += g_mbMetricsData.weights[A_Index]
+                    if (wSum <= 0)
+                        useWeights := false
+                }
                 boxes := []
                 curX := padX
-                Loop, 3 {
-                    if (A_Index < 3)
-                        cwCard := Round(availW * (weights[A_Index] / wSum))
-                    else
+                Loop, %cardCount% {
+                    if (A_Index < cardCount) {
+                        ratio := useWeights ? (g_mbMetricsData.weights[A_Index] / wSum) : (1.0 / cardCount)
+                        cwCard := Round(availW * ratio)
+                    } else {
                         cwCard := (cw - padX) - curX
+                    }
                     boxes.Push({x: curX, w: cwCard})
                     curX += cwCard + gap
                 }
@@ -1061,21 +1083,22 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 if (IsObject(g_mbMetricsData)) {
                     fLbl := MB_CreateHudFont(10, true)
                     fSub := MB_CreateHudFont(10, false)
-                    fCap := MB_CreateHudFont(9, false)
+                    fFoot := MB_CreateHudFont(11, false)
+                    fFootB := MB_CreateHudFont(11, true)
+                    fVal15 := MB_CreateHudFont(15, true)
                     fVal14 := MB_CreateHudFont(14, true)
                     fVal13 := MB_CreateHudFont(13, true)
                     fVal12 := MB_CreateHudFont(12, true)
                     oldFont := DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
                     prevBk := DllCall("SetBkMode", "Ptr", dDC, "Int", 1)
                     VarSetCapacity(rcT, 16, 0)
-                    VarSetCapacity(rcDiv, 16, 0)
 
                     if (IsObject(g_mbMetricsData.cards)) {
+                        padIn := hasFooter ? 8 : 6
                         for idx, c in g_mbMetricsData.cards {
-                            if (idx > 3)
+                            if (idx > cardCount)
                                 break
                             bx := boxes[idx]
-                            padIn := 5
                             xL := bx.x + padIn
                             xR := bx.x + bx.w - padIn
                             innerW := xR - xL
@@ -1085,40 +1108,36 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                             ; Label (top-left)
                             if (fLbl)
                                 DllCall("SelectObject", "Ptr", dDC, "Ptr", fLbl, "Ptr")
-                            DllCall("SetTextColor", "Ptr", dDC, "UInt", 0x8A7F74)
-                            NumPut(xL, rcT, 0, "Int"), NumPut(cardY + 3, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(cardY + 15, rcT, 12, "Int")
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", Ui_RgbToBgr(0x808B9B))
+                            NumPut(xL, rcT, 0, "Int"), NumPut(cardY + 3, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(cardY + 14, rcT, 12, "Int")
                             if (c.label != "")
                                 DllCall("DrawTextW", "Ptr", dDC, "WStr", c.label, "Int", StrLen(c.label), "Ptr", &rcT, "UInt", 0x8824)
 
                             ; Sub (top-right)
                             if (c.sub != "") {
-                                if (fSub)
-                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", fSub, "Ptr")
-                                subCol := (c.subCol != "") ? c.subCol : Ui_RgbToBgr(0x9AA4B4)
+                                subF := (c.subBold && fLbl) ? fLbl : fSub
+                                if (subF)
+                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", subF, "Ptr")
+                                subCol := (c.subCol != "") ? c.subCol : Ui_RgbToBgr(0x6E7A8A)
                                 DllCall("SetTextColor", "Ptr", dDC, "UInt", subCol)
                                 DllCall("DrawTextW", "Ptr", dDC, "WStr", c.sub, "Int", StrLen(c.sub), "Ptr", &rcT, "UInt", 0x0826)
                             }
 
-                            ; Value row (primary + optional side-by-side total)
-                            hasCap := (c.capL != "" || c.capR != "")
-                            valTop := (!hasCap && c.val2 = "") ? (cardY + 19) : (cardY + 16)
-                            valBot := (!hasCap && c.val2 = "") ? (cardY + 39) : (cardY + 35)
+                            ; Value row (primary + optional side-by-side total, clean gap)
+                            valTop := cardY + 15
+                            valBot := cardY + cardH - 3
                             NumPut(xL, rcT, 0, "Int"), NumPut(valTop, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(valBot, rcT, 12, "Int")
 
                             if (c.val2 != "") {
                                 chosenFont := fVal12
-                                w1 := 0
-                                w2 := 0
-                                for _, candF in [fVal14, fVal13, fVal12] {
+                                for _, candF in [fVal15, fVal14, fVal13, fVal12] {
                                     if (!candF)
                                         continue
                                     DllCall("SelectObject", "Ptr", dDC, "Ptr", candF, "Ptr")
                                     mw1 := MB_MeasureTextW(dDC, c.val)
                                     mw2 := MB_MeasureTextW(dDC, c.val2)
                                     chosenFont := candF
-                                    w1 := mw1
-                                    w2 := mw2
-                                    if (mw1 + mw2 + 8 <= innerW)
+                                    if (mw1 + mw2 + 10 <= innerW)
                                         break
                                 }
                                 if (chosenFont)
@@ -1131,30 +1150,43 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                                 val2Col := (c.val2Col != "") ? c.val2Col : Ui_RgbToBgr(0xE7ECEF)
                                 DllCall("SetTextColor", "Ptr", dDC, "UInt", val2Col)
                                 DllCall("DrawTextW", "Ptr", dDC, "WStr", c.val2, "Int", StrLen(c.val2), "Ptr", &rcT, "UInt", 0x0826)
-                                if (innerW - (w1 + w2) >= 9) {
-                                    midX := xL + w1 + Floor((innerW - w1 - w2) / 2)
-                                    NumPut(midX, rcDiv, 0, "Int"), NumPut(cardY + 18, rcDiv, 4, "Int"), NumPut(midX + 1, rcDiv, 8, "Int"), NumPut(cardY + 33, rcDiv, 12, "Int")
-                                    DllCall("FillRect", "Ptr", dDC, "Ptr", &rcDiv, "Ptr", Ui_GetCachedBrush(0x362823))
-                                }
                             } else if (c.val != "") {
-                                if (fVal14)
-                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", fVal14, "Ptr")
+                                singleF := (cardCount >= 3) ? fVal14 : fVal15
+                                if (singleF)
+                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", singleF, "Ptr")
                                 valCol := (c.valCol != "") ? c.valCol : Ui_RgbToBgr(0xE7ECEF)
                                 DllCall("SetTextColor", "Ptr", dDC, "UInt", valCol)
                                 DllCall("DrawTextW", "Ptr", dDC, "WStr", c.val, "Int", StrLen(c.val), "Ptr", &rcT, "UInt", 0x8824)
                             }
+                        }
+                    }
 
-                            ; Optional micro-captions (bottom row)
-                            if (hasCap) {
-                                if (fCap)
-                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", fCap, "Ptr")
-                                DllCall("SetTextColor", "Ptr", dDC, "UInt", Ui_RgbToBgr(0x6E7785))
-                                NumPut(xL, rcT, 0, "Int"), NumPut(cardY + 35, rcT, 4, "Int"), NumPut(xR, rcT, 8, "Int"), NumPut(cardY + 46, rcT, 12, "Int")
-                                if (c.capL != "")
-                                    DllCall("DrawTextW", "Ptr", dDC, "WStr", c.capL, "Int", StrLen(c.capL), "Ptr", &rcT, "UInt", 0x8824)
-                                if (c.capR != "")
-                                    DllCall("DrawTextW", "Ptr", dDC, "WStr", c.capR, "Int", StrLen(c.capR), "Ptr", &rcT, "UInt", 0x0826)
+                    ; Optional calm Pace footer strip
+                    if (hasFooter) {
+                        fTop := footerDivY + 1
+                        fBot := ch - 1
+                        if (IsObject(g_mbMetricsData.footer.segments)) {
+                            segX := 8
+                            for _, seg in g_mbMetricsData.footer.segments {
+                                if (!IsObject(seg) || seg.text = "")
+                                    continue
+                                segF := seg.small ? fLbl : (seg.bold ? fFootB : fFoot)
+                                if (segF)
+                                    DllCall("SelectObject", "Ptr", dDC, "Ptr", segF, "Ptr")
+                                segCol := (seg.col != "") ? seg.col : Ui_RgbToBgr(0xB8C4D0)
+                                DllCall("SetTextColor", "Ptr", dDC, "UInt", segCol)
+                                NumPut(segX, rcT, 0, "Int"), NumPut(fTop, rcT, 4, "Int"), NumPut(cw - 8, rcT, 8, "Int"), NumPut(fBot, rcT, 12, "Int")
+                                DllCall("DrawTextW", "Ptr", dDC, "WStr", seg.text, "Int", StrLen(seg.text), "Ptr", &rcT, "UInt", 0x0824)
+                                segW := MB_MeasureTextW(dDC, seg.text)
+                                segX += segW + (seg.padAfter ? seg.padAfter : 0)
                             }
+                        }
+                        if (g_mbMetricsData.footer.right != "") {
+                            if (fSub)
+                                DllCall("SelectObject", "Ptr", dDC, "Ptr", fSub, "Ptr")
+                            DllCall("SetTextColor", "Ptr", dDC, "UInt", Ui_RgbToBgr(0x9AA4B4))
+                            NumPut(8, rcT, 0, "Int"), NumPut(fTop, rcT, 4, "Int"), NumPut(cw - 8, rcT, 8, "Int"), NumPut(fBot, rcT, 12, "Int")
+                            DllCall("DrawTextW", "Ptr", dDC, "WStr", g_mbMetricsData.footer.right, "Int", StrLen(g_mbMetricsData.footer.right), "Ptr", &rcT, "UInt", 0x0826)
                         }
                     }
 
@@ -1165,8 +1197,12 @@ MB_MetricsCanvasProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                         DllCall("DeleteObject", "Ptr", fLbl)
                     if (fSub)
                         DllCall("DeleteObject", "Ptr", fSub)
-                    if (fCap)
-                        DllCall("DeleteObject", "Ptr", fCap)
+                    if (fFoot)
+                        DllCall("DeleteObject", "Ptr", fFoot)
+                    if (fFootB)
+                        DllCall("DeleteObject", "Ptr", fFootB)
+                    if (fVal15)
+                        DllCall("DeleteObject", "Ptr", fVal15)
                     if (fVal14)
                         DllCall("DeleteObject", "Ptr", fVal14)
                     if (fVal13)
@@ -1310,7 +1346,7 @@ MB_SyncHudPosition(ownerHwnd, ovX, ovY, ovW) {
 
     tiers := [{name: "MainBToolbar", hwnd: g_mbToolbarHwnd, y: ovY, h: 30, ownKey: "g_mbToolbarOwner"}
         , {name: "MainBOverlay", hwnd: g_mbOverlayHwnd, y: ovY + 30, h: 38, ownKey: "g_mbOverlayOwner"}
-        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 56, ownKey: "g_mbMetricsOwner"}]
+        , {name: "MainBMetrics", hwnd: g_mbMetricsHwnd, y: ovY + 68, h: 60, ownKey: "g_mbMetricsOwner"}]
 
     moved := (ovX != g_mbOverlayLastX || ovY != g_mbOverlayLastY)
     for _, t in tiers {
@@ -1363,7 +1399,7 @@ MB_UpdateOverlay(line1, line2 := "", dotHex := "4ADE80") {
     }
     ovW := Max(275, oW - 8)
     ovX := oX + 4
-    ovY := oY + oH
+    ovY := (oH >= 529 && oH <= 536) ? (oY + 529) : (oY + oH - 3)
 
     MB_EnsureHudCreated(ovW, dotHex)
     c1 := Trim(RegExReplace(line1, "[\r\n\t]+", " "))
@@ -1422,8 +1458,9 @@ MB_OverlayRepositionTimer:
     if (ovOW <= 0 || ovOH <= 0)
         return
     ovNW := Max(275, ovOW - 8)
+    ovNY := (ovOH >= 529 && ovOH <= 536) ? (ovOY + 529) : (ovOY + ovOH - 3)
     MB_EnsureHudCreated(ovNW)
-    MB_SyncHudPosition(ovOwner, ovOX + 4, ovOY + ovOH, ovNW)
+    MB_SyncHudPosition(ovOwner, ovOX + 4, ovNY, ovNW)
     MB_RefreshOverlayUptime()
 return
 
@@ -1472,8 +1509,10 @@ MB_RefreshFarmHudMetrics() {
     global g_FarmConfig, g_FarmWins, g_FarmAvgSec, g_FarmRph, g_FarmEventHist
     if (!IsObject(g_FarmConfig)) {
         MB_SetMetricsPanel({cards: [{label: "WINS", sub: "", val: "0", valCol: Ui_RgbToBgr(0x4ADE80)}
-                , {label: "PACE", sub: "", val: "--", valCol: Ui_RgbToBgr(0x7AA2F7)}
-                , {label: "DUST", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]})
+                , {label: "DUST", sub: "", val: "--", valCol: Ui_RgbToBgr(0xE5C07B)}]
+            , footer: {segments: [{text: "PACE", col: Ui_RgbToBgr(0x808B9B), small: true, padAfter: 6}
+                    , {text: "--", col: Ui_RgbToBgr(0x6E7785), bold: true}]
+                , right: ""}})
         return
     }
     targetWins := GetFarmTargetWins()
@@ -1483,37 +1522,50 @@ MB_RefreshFarmHudMetrics() {
     evWins := IsObject(g_FarmEventHist) ? g_FarmEventHist.wins : 0
     evDust := IsObject(g_FarmEventHist) ? Round(g_FarmEventHist.dust) : 0
 
-    if (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
-        winSub := "ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec)
-    else
-        winSub := ""
-    winVal2 := (evWins > 0) ? FormatIntComma(evWins) : ""
-    winCapL := (evWins > 0) ? "sess" : ""
-    winCapR := (evWins > 0) ? "set" : ""
-
-    paceVal := (g_FarmWins > 0) ? (Round(g_FarmRph) . "/h") : "--"
-    paceSub := (g_FarmWins > 0) ? (Round(g_FarmAvgSec) . "s") : ""
+    winCard := {label: "WINS"
+        , sub: (evWins > 0) ? "SET" : ""
+        , subBold: true
+        , subCol: Ui_RgbToBgr(0x6E7A8A)
+        , val: winVal
+        , valCol: Ui_RgbToBgr(0x4ADE80)
+        , val2: (evWins > 0) ? FormatIntComma(evWins) : ""
+        , val2Col: Ui_RgbToBgr(0xA7F3D0)}
 
     if (campOn) {
-        dustVal := (g_FarmWins > 0) ? FormatDustCompact(f.earned) : "0"
-        dustSub := (g_FarmWins > 0) ? (FormatDustCompact(f.perHour) . "/h") : ""
-        dustVal2 := (evDust > 0) ? FormatDustCompact(evDust) : ""
-        dustCapL := (evDust > 0) ? "sess" : ""
-        dustCapR := (evDust > 0) ? "set" : ""
-        dustCol := Ui_RgbToBgr(0xE5C07B)
+        dustCard := {label: "DUST"
+            , sub: (evDust > 0) ? "SET" : ""
+            , subBold: true
+            , subCol: Ui_RgbToBgr(0x6E7A8A)
+            , val: (g_FarmWins > 0) ? FormatDustCompact(f.earned) : "0"
+            , valCol: Ui_RgbToBgr(0xE5C07B)
+            , val2: (evDust > 0) ? FormatDustCompact(evDust) : ""
+            , val2Col: Ui_RgbToBgr(0xF6DFA8)}
     } else {
-        dustVal := "Off"
-        dustSub := ""
-        dustVal2 := ""
-        dustCapL := ""
-        dustCapR := ""
-        dustCol := Ui_RgbToBgr(0x9AA0A6)
+        dustCard := {label: "DUST"
+            , sub: ""
+            , val: "Off"
+            , valCol: Ui_RgbToBgr(0x9AA0A6)
+            , val2: ""}
     }
 
-    MB_SetMetricsPanel({weights: [0.38, 0.23, 0.39]
-        , cards: [{label: "WINS", sub: winSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: winVal, valCol: Ui_RgbToBgr(0x4ADE80), val2: winVal2, val2Col: Ui_RgbToBgr(0xA7F3D0), capL: winCapL, capR: winCapR}
-            , {label: "PACE", sub: paceSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: paceVal, valCol: Ui_RgbToBgr(0x7AA2F7)}
-            , {label: "DUST", sub: dustSub, subCol: Ui_RgbToBgr(0x9AA4B4), val: dustVal, valCol: dustCol, val2: dustVal2, val2Col: Ui_RgbToBgr(0xF6DFA8), capL: dustCapL, capR: dustCapR}]})
+    segs := [{text: "PACE", col: Ui_RgbToBgr(0x808B9B), small: true, padAfter: 6}]
+    if (g_FarmWins > 0) {
+        segs.Push({text: Round(g_FarmRph) . "/h", col: Ui_RgbToBgr(0x7AA2F7), bold: true})
+        segs.Push({text: "  " . Chr(0x00B7) . "  ", col: Ui_RgbToBgr(0x4B5563)})
+        segs.Push({text: Round(g_FarmAvgSec) . "s", col: Ui_RgbToBgr(0xB8C4D0)})
+        if (campOn) {
+            segs.Push({text: "  " . Chr(0x00B7) . "  ", col: Ui_RgbToBgr(0x4B5563)})
+            segs.Push({text: FormatDustCompact(f.perHour) . "/h", col: Ui_RgbToBgr(0xE5C07B)})
+        }
+    } else {
+        segs.Push({text: "--", col: Ui_RgbToBgr(0x6E7785), bold: true})
+    }
+
+    footerRight := (targetWins > 0 && g_FarmWins < targetWins && g_FarmAvgSec > 0)
+        ? ("ETA " . FormatDurationCompact((targetWins - g_FarmWins) * g_FarmAvgSec))
+        : ""
+
+    MB_SetMetricsPanel({cards: [winCard, dustCard], footer: {segments: segs, right: footerRight}})
 }
 
 SetStatus(msg, colorHex := "9AA0A6") {
